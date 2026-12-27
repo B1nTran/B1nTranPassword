@@ -1,4 +1,4 @@
-const CACHE_NAME = 'b1n-everyday-v1';
+const CACHE_NAME = 'b1n-everyday-v2';
 const ASSETS = [
   './',
   './index.html',
