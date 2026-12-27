@@ -238,9 +238,16 @@
 
   // ---------- Navigation ----------
   function switchTab(tabName) {
+    let activeIdx = 0;
     document.querySelectorAll('.nav-btn').forEach((b) => {
-      b.classList.toggle('active', b.dataset.tab === tabName);
+      const isAct = b.dataset.tab === tabName;
+      b.classList.toggle('active', isAct);
+      if (isAct) activeIdx = parseInt(b.dataset.idx || '0', 10);
     });
+    const pill = $('navPill');
+    if (pill) {
+      pill.style.transform = `translateX(calc(${activeIdx * 100}% + ${activeIdx * 6}px))`;
+    }
     document.querySelectorAll('.tab-panel').forEach((p) => {
       p.classList.toggle('active', p.id === 'tab-' + tabName);
     });
@@ -285,6 +292,182 @@
     return !!(window.crypto && window.crypto.subtle);
   }
 
+  // ---------- FACE ID / TOUCH ID (WebAuthn + non-extractable AES-GCM key) ----------
+  let biometricSupported = false;
+  let faceIdConfig = null; // { credId: Uint8Array, key: CryptoKey, iv: Uint8Array, cipher: Uint8Array }
+
+  async function detectBiometrics() {
+    try {
+      if (window.PublicKeyCredential && typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === 'function') {
+        biometricSupported = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+      }
+    } catch {
+      biometricSupported = false;
+    }
+  }
+
+  async function loadFaceIdConfig() {
+    const cfg = await kvGet('faceid_cfg', null);
+    if (cfg && cfg.credId && cfg.key && cfg.iv && cfg.cipher) {
+      faceIdConfig = {
+        credId: cfg.credId instanceof Uint8Array ? cfg.credId : new Uint8Array(cfg.credId),
+        key: cfg.key,
+        iv: cfg.iv instanceof Uint8Array ? cfg.iv : new Uint8Array(cfg.iv),
+        cipher: cfg.cipher instanceof Uint8Array ? cfg.cipher : new Uint8Array(cfg.cipher)
+      };
+    } else {
+      faceIdConfig = null;
+    }
+  }
+
+  async function clearFaceIdConfig() {
+    faceIdConfig = null;
+    await kvDel('faceid_cfg');
+    updateFaceIdButtons();
+  }
+
+  function updateFaceIdButtons() {
+    const hasExisting = vaultBytes && vaultBytes.length > 0;
+    const canShowUnlock = hasExisting && biometricSupported && !!faceIdConfig && cryptoAvailable();
+    const unlockBtn = $('faceIdUnlockBtn');
+    if (unlockBtn) unlockBtn.classList.toggle('hidden', !canShowUnlock);
+
+    const setupBtn = $('faceIdSetupBtn');
+    if (setupBtn) {
+      setupBtn.classList.toggle('hidden', !biometricSupported || !cryptoAvailable());
+      setupBtn.textContent = faceIdConfig ? 'Face ID: BẬT' : 'Face ID: Tắt';
+      setupBtn.classList.toggle('btn-primary', !!faceIdConfig);
+      setupBtn.classList.toggle('btn-secondary', !faceIdConfig);
+    }
+  }
+
+  async function encryptMasterForFaceId(pw, credIdBytes) {
+    const key = await crypto.subtle.generateKey(
+      { name: 'AES-GCM', length: 256 },
+      false, // non-extractable inside IndexedDB
+      ['encrypt', 'decrypt']
+    );
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const encoded = new TextEncoder().encode(pw);
+    try {
+      const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded);
+      const cfg = {
+        credId: credIdBytes,
+        key,
+        iv,
+        cipher: new Uint8Array(cipherBuf)
+      };
+      await kvSet('faceid_cfg', cfg);
+      faceIdConfig = cfg;
+    } finally {
+      encoded.fill(0);
+    }
+  }
+
+  async function enableFaceId() {
+    if (!biometricSupported || !masterPassword) return;
+    const challenge = crypto.getRandomValues(new Uint8Array(32));
+    const userId = crypto.getRandomValues(new Uint8Array(16));
+    const cred = await navigator.credentials.create({
+      publicKey: {
+        challenge,
+        rp: { name: 'B1n Everyday', id: location.hostname },
+        user: { id: userId, name: 'b1n-vault', displayName: 'B1n Password' },
+        pubKeyCredParams: [
+          { type: 'public-key', alg: -7 },
+          { type: 'public-key', alg: -257 }
+        ],
+        authenticatorSelection: {
+          authenticatorAttachment: 'platform',
+          userVerification: 'required',
+          residentKey: 'preferred'
+        },
+        timeout: 60000,
+        attestation: 'none'
+      }
+    });
+    if (!cred || !cred.rawId) throw new Error('Không thể khởi tạo khóa Face ID.');
+    await encryptMasterForFaceId(masterPassword, new Uint8Array(cred.rawId));
+    updateFaceIdButtons();
+  }
+
+  async function unlockWithFaceId() {
+    if (!faceIdConfig || !vaultBytes) return;
+    const btn = $('faceIdUnlockBtn');
+    const msgEl = $('lockMsg');
+    msgEl.classList.remove('err');
+    msgEl.textContent = 'Đang xác thực Face ID...';
+    btn.disabled = true;
+    btn.classList.add('faceid-scanning');
+    try {
+      const challenge = crypto.getRandomValues(new Uint8Array(32));
+      const assertion = await navigator.credentials.get({
+        publicKey: {
+          challenge,
+          rpId: location.hostname,
+          allowCredentials: [{
+            id: faceIdConfig.credId,
+            type: 'public-key',
+            transports: ['internal']
+          }],
+          userVerification: 'required',
+          timeout: 60000
+        }
+      });
+      if (!assertion) throw new Error('Đã hủy xác thực Face ID.');
+      msgEl.textContent = 'Đang giải mã kho (AES-256)...';
+      const plainBuf = await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: faceIdConfig.iv },
+        faceIdConfig.key,
+        faceIdConfig.cipher
+      );
+      const pw = new TextDecoder().decode(plainBuf);
+      const decoded = await VaultCrypto.decryptVault(vaultBytes, pw);
+      vaultData = decoded;
+      masterPassword = pw;
+      openVaultView();
+    } catch (err) {
+      if (err && err.name === 'NotAllowedError') {
+        msgEl.textContent = 'Đã hủy Face ID. Bạn có thể bấm thử lại hoặc nhập mật khẩu chính.';
+      } else {
+        msgEl.textContent = (err && err.message) ? err.message : 'Xác thực Face ID thất bại.';
+        msgEl.classList.add('err');
+        triggerLockShake();
+      }
+    } finally {
+      btn.disabled = false;
+      btn.classList.remove('faceid-scanning');
+    }
+  }
+
+  function triggerLockShake() {
+    const box = $('vaultLockedView');
+    if (!box) return;
+    box.classList.remove('shake');
+    void box.offsetWidth;
+    box.classList.add('shake');
+  }
+
+  $('faceIdUnlockBtn').addEventListener('click', unlockWithFaceId);
+  $('faceIdSetupBtn').addEventListener('click', async () => {
+    if (faceIdConfig) {
+      if (!confirm('Tắt mở khóa bằng Face ID / Touch ID?')) return;
+      await clearFaceIdConfig();
+      showStatus('Đã tắt mở khóa Face ID.', false, false);
+      return;
+    }
+    try {
+      await enableFaceId();
+      showStatus('✓ Đã bật mở khóa nhanh bằng Face ID / Touch ID!', true, false);
+    } catch (err) {
+      if (err && err.name === 'NotAllowedError') {
+        showStatus('Đã hủy thiết lập Face ID.', false, false);
+      } else {
+        alert('Không thể bật Face ID: ' + (err.message || err));
+      }
+    }
+  });
+
   function updateLockView() {
     const hasExisting = vaultBytes && vaultBytes.length > 0;
     $('vaultLockedView').classList.remove('hidden');
@@ -293,7 +476,7 @@
     $('resetVaultBtnLock').classList.toggle('hidden', !hasExisting);
     $('unlockBtn').textContent = hasExisting ? 'Mở khóa' : 'Tạo kho mới & Mã hóa';
     $('lockSub').textContent = hasExisting
-      ? 'Nhập mật khẩu chính để giải mã kho mật khẩu (chuẩn PVLT).'
+      ? 'Nhập mật khẩu chính hoặc dùng Face ID để giải mã kho (chuẩn PVLT).'
       : 'Tạo mật khẩu chính để khởi tạo kho mới, hoặc nhập file vault.dat từ máy tính.';
     if (!cryptoAvailable()) {
       $('lockMsg').textContent = '⚠ Trình duyệt đang ở kết nối không bảo mật (HTTP). Hãy mở bằng HTTPS (GitHub Pages) để bật mã hóa AES-256.';
@@ -302,6 +485,7 @@
     } else {
       $('unlockBtn').disabled = false;
     }
+    updateFaceIdButtons();
   }
 
   function lockVault(msg = '') {
@@ -391,6 +575,7 @@
     } catch (err) {
       msgEl.textContent = err.message || 'Sai mật khẩu chính.';
       msgEl.classList.add('err');
+      triggerLockShake();
     } finally {
       $('unlockBtn').disabled = false;
     }
@@ -403,6 +588,7 @@
     $('lockMsg').textContent = '';
     $('vaultLockedView').classList.add('hidden');
     $('vaultOpenView').classList.remove('hidden');
+    updateFaceIdButtons();
     renderAccounts();
   }
 
@@ -411,6 +597,7 @@
   $('resetVaultBtnLock').addEventListener('click', async () => {
     if (!confirm('Xóa kho hiện tại trên trình duyệt này? Hãy chắc chắn bạn đã có file backup vault.dat!')) return;
     await kvDel('vault_pvlt');
+    await clearFaceIdConfig();
     vaultBytes = null;
     lockVault('Đã xóa kho cũ. Bạn có thể tạo mới hoặc nhập vault.dat.');
   });
@@ -431,6 +618,7 @@
       }
       vaultBytes = buf;
       await kvSet('vault_pvlt', vaultBytes);
+      await clearFaceIdConfig();
       lockVault(`Đã nhập "${file.name}" (${buf.length} bytes). Nhập mật khẩu chính để mở.`);
     } catch (err) {
       alert('Không thể đọc file: ' + (err.message || err));
@@ -496,8 +684,9 @@
       return;
     }
 
+    let accIdx = 0;
     for (const acc of accounts) {
-      const card = el('div', { class: 'card' });
+      const card = el('div', { class: 'card card-anim', style: `animation-delay:${Math.min(accIdx++ * 30, 210)}ms;` });
 
       // Row 1: Title + actions
       const header = el('div', { class: 'row-between' }, [
@@ -764,6 +953,9 @@
       if (newIn.value !== cfIn.value) { alert('Mật khẩu xác nhận không khớp.'); return; }
       masterPassword = newIn.value;
       await saveVaultToStorage();
+      if (faceIdConfig && faceIdConfig.credId) {
+        await encryptMasterForFaceId(masterPassword, faceIdConfig.credId);
+      }
       closeModal();
       showStatus('Đã đổi mật khẩu chính và mã hóa lại toàn bộ kho.', false, false);
     });
@@ -856,7 +1048,7 @@
         week.appendChild(el('div', { class: cls, text: dayLabels[dt.getDay()] }));
       }
 
-      const card = el('div', { class: 'card' }, [
+      const card = el('div', { class: 'card card-anim', style: `animation-delay:${Math.min(habits.indexOf(h) * 35, 210)}ms;` }, [
         el('div', { class: 'row-between' }, [
           el('div', { class: 'grow' }, [
             el('div', { class: 'acc-title', text: h.name }),
@@ -1085,8 +1277,9 @@
       return;
     }
 
+    let noteIdx = 0;
     for (const n of sorted) {
-      const card = el('div', { class: 'card' }, [
+      const card = el('div', { class: 'card card-anim', style: `animation-delay:${Math.min(noteIdx++ * 30, 210)}ms;` }, [
         el('div', { class: 'row-between' }, [
           el('div', { class: 'note-title', text: (n.pinned ? '📌 ' : '') + (n.title || '(Không tiêu đề)') }),
           el('div', { class: 'row', style: 'gap:5px;flex-shrink:0;' }, [
@@ -1169,7 +1362,9 @@
     isLight = savedTheme === 'light';
     applyTheme();
 
+    await detectBiometrics();
     await loadVaultFromStorage();
+    await loadFaceIdConfig();
     updateLockView();
 
     const loadedHabits = await kvGet('habits', []);
