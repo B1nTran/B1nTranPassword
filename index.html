@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#090909" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Everyday" />
+  <title>B1n Everyday — Mật khẩu, 2FA, Streak, Đồng hồ & Ghi chú</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./icons/icon-180.png" />
+  <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <img src="./icons/icon-192.png" alt="Logo" />
+        <span id="headerTitle">B1n Everyday</span>
+      </div>
+      <div class="header-actions">
+        <button id="themeToggleBtn" class="btn btn-secondary btn-sm" type="button">◐ Sáng</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <div id="statusBanner" class="status-banner hidden">
+      <span id="statusText"></span>
+      <button id="clearClipBtn" class="btn btn-secondary btn-sm hidden" type="button">Xóa ngay</button>
+    </div>
+
+    <!-- TAB 1: MẬT KHẨU (B1n Password PWA — tương thích PVLT) -->
+    <section id="tab-vault" class="tab-panel active">
+      <!-- Màn hình khóa / tạo mới -->
+      <div id="vaultLockedView" class="lock-box">
+        <img class="lock-logo" src="./icons/icon-192.png" alt="B1n Password" />
+        <h1 class="lock-title">B1n Password</h1>
+        <p id="lockSub" class="lock-sub">Kho mật khẩu & 2FA mã hóa AES-256 cục bộ (chuẩn PVLT).</p>
+
+        <form id="unlockForm">
+          <div class="field" style="text-align:left;">
+            <label class="field-label" for="masterPwInput">Mật khẩu chính</label>
+            <input id="masterPwInput" class="input" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu chính..." />
+          </div>
+          <div id="confirmPwWrap" class="field hidden" style="text-align:left;">
+            <label class="field-label" for="confirmPwInput">Nhập lại mật khẩu chính</label>
+            <input id="confirmPwInput" class="input" type="password" autocomplete="new-password" placeholder="Xác nhận mật khẩu chính..." />
+          </div>
+          <button id="unlockBtn" class="btn btn-primary btn-block" type="submit">Mở khóa</button>
+        </form>
+
+        <p id="lockMsg" class="lock-msg"></p>
+
+        <hr class="divider" />
+        <div class="row-wrap" style="justify-content:center;">
+          <button id="importVaultBtnLock" class="btn btn-secondary btn-sm" type="button">⤓ Nhập vault.dat</button>
+          <button id="resetVaultBtnLock" class="btn btn-danger btn-sm hidden" type="button">Xóa kho cũ</button>
+        </div>
+      </div>
+
+      <!-- Màn hình đã mở khóa -->
+      <div id="vaultOpenView" class="hidden">
+        <div class="row-wrap" style="margin-bottom:10px;">
+          <button id="addAccBtn" class="btn btn-primary btn-sm" type="button">+ Thêm TK</button>
+          <button id="import2FaBtn" class="btn btn-secondary btn-sm" type="button">+ Nhập 2FA</button>
+          <button id="exportVaultBtn" class="btn btn-secondary btn-sm" type="button">⤒ Xuất vault.dat</button>
+          <button id="importVaultBtnOpen" class="btn btn-secondary btn-sm" type="button">⤓ Nhập</button>
+          <button id="changeMasterBtn" class="btn btn-secondary btn-sm" type="button">Đổi MK chính</button>
+          <button id="lockVaultBtn" class="btn btn-secondary btn-sm" type="button">Khóa</button>
+        </div>
+
+        <div class="row" style="margin-bottom:12px;">
+          <input id="vaultSearch" class="input grow" type="search" placeholder="Tìm theo tên, tài khoản, ghi chú..." />
+          <button id="toggleMaskBtn" class="btn btn-secondary btn-sm" type="button">Hiện TK</button>
+        </div>
+
+        <div id="accountList" class="stack"></div>
+      </div>
+
+      <input id="vaultFileInput" type="file" accept=".dat,.vault,application/octet-stream" class="hidden" />
+    </section>
+
+    <!-- TAB 2: STREAK -->
+    <section id="tab-streak" class="tab-panel">
+      <div class="row-between" style="margin-bottom:12px;">
+        <div>
+          <strong style="font-size:15px;">Chuỗi thói quen (Streak)</strong>
+          <div id="streakSummary" style="font-size:12px;color:var(--text-secondary);">Hôm nay: 0/0 hoàn thành</div>
+        </div>
+        <button id="addHabitBtn" class="btn btn-primary btn-sm" type="button">+ Thêm mục tiêu</button>
+      </div>
+      <div id="habitList" class="stack"></div>
+    </section>
+
+    <!-- TAB 3: ĐỒNG HỒ / BẤM GIỜ / POMODORO -->
+    <section id="tab-clock" class="tab-panel">
+      <div class="seg-tabs">
+        <button class="seg-btn active" data-clock-mode="now" type="button">Đồng hồ</button>
+        <button class="seg-btn" data-clock-mode="stopwatch" type="button">Bấm giờ</button>
+        <button class="seg-btn" data-clock-mode="timer" type="button">Đếm ngược</button>
+      </div>
+
+      <div id="clockNowPane" class="card">
+        <div id="liveClock" class="big-clock">--:--:--</div>
+        <div id="liveDate" class="clock-sub">---</div>
+      </div>
+
+      <div id="clockStopwatchPane" class="card hidden">
+        <div id="swDisplay" class="big-clock">00:00.00</div>
+        <div class="row-wrap" style="justify-content:center;margin-top:8px;">
+          <button id="swStartBtn" class="btn btn-primary" type="button">Bắt đầu</button>
+          <button id="swLapBtn" class="btn btn-secondary" type="button">Vòng</button>
+          <button id="swResetBtn" class="btn btn-secondary" type="button">Đặt lại</button>
+        </div>
+        <div id="swLaps" class="laps-list"></div>
+      </div>
+
+      <div id="clockTimerPane" class="card hidden">
+        <div id="tmDisplay" class="big-clock">25:00</div>
+        <div class="row-wrap" style="justify-content:center;margin-bottom:10px;">
+          <button class="btn btn-secondary btn-sm tm-preset" data-min="5" type="button">5 phút</button>
+          <button class="btn btn-secondary btn-sm tm-preset" data-min="15" type="button">15 phút</button>
+          <button class="btn btn-secondary btn-sm tm-preset" data-min="25" type="button">25 phút</button>
+          <button class="btn btn-secondary btn-sm tm-preset" data-min="45" type="button">45 phút</button>
+        </div>
+        <div class="row" style="max-width:220px;margin:0 auto 12px;">
+          <input id="tmCustomMin" class="input" type="number" min="1" max="180" value="25" />
+          <button id="tmSetBtn" class="btn btn-secondary btn-sm" type="button">Đặt phút</button>
+        </div>
+        <div class="row-wrap" style="justify-content:center;">
+          <button id="tmStartBtn" class="btn btn-primary" type="button">Bắt đầu</button>
+          <button id="tmResetBtn" class="btn btn-secondary" type="button">Đặt lại</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: GHI CHÚ -->
+    <section id="tab-notes" class="tab-panel">
+      <div class="row" style="margin-bottom:12px;">
+        <input id="noteSearch" class="input grow" type="search" placeholder="Tìm ghi chú..." />
+        <button id="addNoteBtn" class="btn btn-primary btn-sm" type="button">+ Ghi chú</button>
+      </div>
+      <div id="noteList" class="stack"></div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav" aria-label="Điều hướng chính">
+    <div class="bottom-nav-inner">
+      <button class="nav-btn active" data-tab="vault" type="button">
+        <span class="nav-ico">🔒</span>
+        <span>Mật khẩu</span>
+      </button>
+      <button class="nav-btn" data-tab="streak" type="button">
+        <span class="nav-ico">🔥</span>
+        <span>Streak</span>
+      </button>
+      <button class="nav-btn" data-tab="clock" type="button">
+        <span class="nav-ico">⏱</span>
+        <span>Đồng hồ</span>
+      </button>
+      <button class="nav-btn" data-tab="notes" type="button">
+        <span class="nav-ico">📝</span>
+        <span>Ghi chú</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- Modal chung -->
+  <div id="modalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <h2 id="modalTitle" class="modal-title"></h2>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <script src="./crypto.js"></script>
+  <script src="./totp.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
