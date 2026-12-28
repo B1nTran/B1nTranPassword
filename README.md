@@ -1,14 +1,14 @@
 # B1nTranPassword
 
 > **Bản Web / iPhone PWA:** **[https://b1ntran.github.io/B1nTranPassword/](https://b1ntran.github.io/B1nTranPassword/)**
-> **Tải bản Windows (`.exe`):** **[Releases v1.0.0](https://github.com/B1nTran/B1nTranPassword/releases/latest)**
+> **Tải bản Windows (`.exe`):** **[Releases mới nhất (v1.1.0)](https://github.com/B1nTran/B1nTranPassword/releases/latest)**
 
 Kho quản lý mật khẩu & 2FA tối giản đen/trắng, mã hóa **AES-256 cục bộ (chuẩn `PVLT`)**, dùng chung 1 project cho cả **iPhone / Web (PWA)** và **Windows (`desktop/`)**.
 
 ---
 
 ### ✨ Tính năng chính
-* **Mã hóa Zero-Knowledge chuẩn `PVLT`:** `AES-256-CBC` + `HMAC-SHA256` + `PBKDF2-HMAC-SHA256 (200,000 vòng)` — 100% tương thích byte-for-byte giữa Web/iPhone và `B1n Password.exe` trên Windows.
+* **Mã hóa Zero-Knowledge chuẩn `PVLT v2`:** `AES-256-CBC` + `HMAC-SHA256` + `PBKDF2-HMAC-SHA256 (600,000 vòng chuẩn OWASP)` + **Random Padding** (ẩn kích thước kho & số lượng tài khoản), tương thích ngược với `PVLT v1`, đồng nhất 100% giữa Web/iPhone và `B1n Password.exe` trên Windows.
 * **Mở khóa Face ID / Touch ID (iPhone PWA):** Xác thực sinh trắc học thật qua WebAuthn kết hợp khóa `AES-GCM` không thể xuất lưu cục bộ trong `IndexedDB`.
 * **Đồng bộ 2 chiều PC ↔ iPhone (`☁ Sync`):** Đồng bộ qua **GitHub Private Gist** (dữ liệu đã được mã hóa `PVLT` trước khi gửi lên cloud; hỗ trợ mã nối nhanh `b1n-sync://GIST_ID|TOKEN` và tự động đẩy khi chỉnh sửa).
 * **TOTP 2FA tích hợp:** Tự sinh mã 6 số mỗi 30 giây kèm thanh đếm ngược trực quan, hỗ trợ nhập **Google Authenticator Export (`otpauth-migration://`)**, `otpauth://` và Base32.
