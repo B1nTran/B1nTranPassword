@@ -37,6 +37,39 @@ namespace PasswordVault
         [DllImport("kernel32.dll")]
         private static extern bool SetProcessWorkingSetSize(IntPtr proc, IntPtr min, IntPtr max);
 
+        [DllImport("kernel32.dll")]
+        private static extern bool IsDebuggerPresent();
+
+        private static readonly string[] BlockedInspectTools = new[]
+        {
+            "dnspy", "ilspy", "x64dbg", "x32dbg", "ollydbg", "ida", "ida64",
+            "processhacker", "cheatengine", "fiddler", "wireshark", "dotpeek"
+        };
+
+        public static bool IsInspectionDetected()
+        {
+            try
+            {
+                if (System.Diagnostics.Debugger.IsAttached || IsDebuggerPresent()) return true;
+                var procs = System.Diagnostics.Process.GetProcesses();
+                for (int i = 0; i < procs.Length; i++)
+                {
+                    try
+                    {
+                        string name = (procs[i].ProcessName ?? "").ToLowerInvariant();
+                        for (int j = 0; j < BlockedInspectTools.Length; j++)
+                        {
+                            if (name.Contains(BlockedInspectTools[j])) return true;
+                        }
+                    }
+                    catch { }
+                    finally { try { procs[i].Dispose(); } catch { } }
+                }
+            }
+            catch { }
+            return false;
+        }
+
         public static string ProtectWindow(Window window)
         {
             var helper = new WindowInteropHelper(window);
@@ -528,6 +561,12 @@ namespace PasswordVault
 
         private void OnIdleTimerTick(object sender, EventArgs e)
         {
+            if (ScreenGuard.IsInspectionDetected())
+            {
+                LockVault(null);
+                Environment.Exit(0);
+                return;
+            }
             if (_vault != null && (DateTime.UtcNow - _lastActivity).TotalMinutes >= AutoLockMinutes)
             {
                 LockVault("Đã tự động khóa sau " + AutoLockMinutes + " phút không hoạt động.");
@@ -2193,9 +2232,9 @@ namespace PasswordVault
         [STAThread]
         public static void Main()
         {
-            if (System.Diagnostics.Debugger.IsAttached)
+            if (ScreenGuard.IsInspectionDetected())
             {
-                MessageBox.Show("Phát hiện trình gỡ lỗi (Debugger) đang gắn vào tiến trình. Đóng để bảo vệ dữ liệu.", "B1n Password", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show("Phát hiện trình gỡ lỗi / công cụ phân tích đang chạy. Đóng ứng dụng để bảo vệ dữ liệu.", "B1n Password", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             var app = new Application();
