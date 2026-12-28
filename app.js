@@ -261,11 +261,50 @@
 
   // Khóa nhanh bằng phím Ctrl+L / Cmd+L
   document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l' && vaultData) {
+    const k = (e.key || '').toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && k === 'l' && vaultData) {
       e.preventDefault();
       lockVault('Đã khóa nhanh bằng phím tắt.');
+      return;
+    }
+    // Chặn F12, Ctrl+Shift+I/J/C, Ctrl+U (View Source)
+    const isDevKey =
+      e.key === 'F12' ||
+      ((e.ctrlKey || e.metaKey) && e.shiftKey && (k === 'i' || k === 'j' || k === 'c')) ||
+      ((e.ctrlKey || e.metaKey) && k === 'u');
+    if (isDevKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      triggerAntiInspect();
+    }
+  }, true);
+
+  // Chặn chuột phải (trừ ô input/textarea để vẫn dán mật khẩu/token được)
+  document.addEventListener('contextmenu', (e) => {
+    const tag = e.target && e.target.tagName ? e.target.tagName.toUpperCase() : '';
+    if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
+      e.preventDefault();
     }
   });
+
+  function triggerAntiInspect() {
+    if (vaultData) lockVault('Phát hiện mở công cụ kiểm tra — Đã khóa kho ngay lập tức.');
+    try {
+      document.body.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;min-height:100vh;background:#090909;color:#fff;font-family:system-ui,sans-serif;text-align:center;padding:20px;"><div><h2 style="margin:0 0 8px;">🔒 Đã khóa bảo vệ</h2><p style="color:#a3a3a3;font-size:13px;">Phát hiện mở công cụ kiểm tra (DevTools). Đóng DevTools và tải lại trang để tiếp tục.</p></div></div>';
+      setTimeout(() => { location.replace('about:blank'); }, 900);
+    } catch { }
+  }
+
+  // Phát hiện mở DevTools dạng dock trên máy tính (không kích hoạt nhầm trên iPhone/mobile)
+  if (window.matchMedia && window.matchMedia('(pointer: fine)').matches) {
+    setInterval(() => {
+      const wDiff = window.outerWidth - window.innerWidth;
+      const hDiff = window.outerHeight - window.innerHeight;
+      if (wDiff > 170 || hDiff > 170) {
+        triggerAntiInspect();
+      }
+    }, 1000);
+  }
 
   // Tự khóa nếu chuyển app / tắt màn hình quá 30 giây
   document.addEventListener('visibilitychange', () => {
