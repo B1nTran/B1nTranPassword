@@ -1,26 +1,29 @@
-# B1n Everyday (PWA)
+# B1nTranPassword
 
-> **Mở app ngay:** **[https://b1ntran.github.io/Everyday/](https://b1ntran.github.io/Everyday/)**
+> **Mở bản Web / iPhone PWA ngay:** **[https://b1ntran.github.io/B1nTranPassword/](https://b1ntran.github.io/B1nTranPassword/)**
 
-Ứng dụng PWA tối giản đen/trắng với giao diện & animation mượt kiểu iOS, chạy **100% offline trên trình duyệt / iPhone**, gồm 4 công cụ hằng ngày:
-
-1. **🔒 Mật khẩu & 2FA (B1n Password PWA):**
-   - Tương thích **100% định dạng file `vault.dat` (`PVLT`)** của bản Windows `B1n Password.exe` (`AES-256-CBC` + `HMAC-SHA256` + `PBKDF2 200,000 vòng`).
-   - Hỗ trợ mở khóa nhanh bằng **Face ID / Touch ID** (WebAuthn + khóa `AES-GCM` không thể xuất lưu cục bộ trong `IndexedDB`).
-   - **Đồng bộ PC ↔ Điện thoại (Zero-Knowledge)** qua **GitHub Private Gist** (`☁ Sync`) — dữ liệu được mã hóa `PVLT` trước khi đẩy lên cloud, tự động đồng bộ cả Mật khẩu, 2FA, Streak và Ghi chú.
-   - **Nhập / Xuất `vault.dat`**, tạo mật khẩu mạnh, ẩn/hiện tài khoản, tự khóa sau 5 phút, tự xóa clipboard sau 20s.
-   - Tích hợp **TOTP 2FA** (RFC 6238) và giải mã trực tiếp link **Google Authenticator Export (`otpauth-migration://`)**, `otpauth://` hoặc Base32.
-2. **🔥 Streak:** Theo dõi thói quen hằng ngày, tính chuỗi hiện tại, kỷ lục và lịch 7 ngày gần nhất.
-3. **⏱ Đồng hồ:** Đồng hồ thời gian thực, Bấm giờ có lưu vòng (lap) và Đếm ngược / Pomodoro có chuông báo.
-4. **📝 Ghi chú:** Ghi chú nhanh offline, tìm kiếm và ghim ghi chú quan trọng.
-
-> **Bảo mật:** Repo này chỉ chứa mã nguồn giao diện tĩnh. File dữ liệu `vault.dat` được chặn trong `.gitignore` và tuyệt đối **không** đưa lên GitHub. Mọi dữ liệu cá nhân đều mã hóa & lưu cục bộ ngay trên thiết bị của bạn.
+Kho quản lý mật khẩu & 2FA tối giản đen/trắng, mã hóa **AES-256 cục bộ (chuẩn `PVLT`)**, dùng chung 1 project cho cả **iPhone / Web (PWA)** và **Windows (`desktop/`)**.
 
 ---
 
-## 📱 Cài lên iPhone (chạy như app thật, offline 100%)
-1. Mở link **[https://b1ntran.github.io/Everyday/](https://b1ntran.github.io/Everyday/)** bằng **Safari** trên iPhone.
-2. Bấm nút **Chia sẻ** (giữa dưới) → **Thêm vào Màn hình chính** *(Add to Home Screen)* → **Thêm**.
-3. Mở app từ màn hình chính:
-   - Nếu đã có file `vault.dat` từ `B1n Password` trên PC → bấm **⤓ Nhập vault.dat** ngay ở màn hình khóa.
-   - Sau khi mở khóa lần đầu → bấm **`Face ID: Tắt`** trên thanh công cụ để bật mở khóa nhanh bằng **Face ID / Touch ID**.
+### ✨ Tính năng chính
+* **Mã hóa Zero-Knowledge chuẩn `PVLT`:** `AES-256-CBC` + `HMAC-SHA256` + `PBKDF2-HMAC-SHA256 (200,000 vòng)` — 100% tương thích byte-for-byte giữa Web/iPhone và `B1n Password.exe` trên Windows.
+* **Mở khóa Face ID / Touch ID (iPhone PWA):** Xác thực sinh trắc học thật qua WebAuthn kết hợp khóa `AES-GCM` không thể xuất lưu cục bộ trong `IndexedDB`.
+* **Đồng bộ 2 chiều PC ↔ iPhone (`☁ Sync`):** Đồng bộ qua **GitHub Private Gist** (dữ liệu đã được mã hóa `PVLT` trước khi gửi lên cloud; hỗ trợ mã nối nhanh `b1n-sync://GIST_ID|TOKEN` và tự động đẩy khi chỉnh sửa).
+* **TOTP 2FA tích hợp:** Tự sinh mã 6 số mỗi 30 giây kèm thanh đếm ngược trực quan, hỗ trợ nhập **Google Authenticator Export (`otpauth-migration://`)**, `otpauth://` và Base32.
+* **Công cụ mật khẩu nâng cao:** Thanh đo độ mạnh mật khẩu theo thời gian thực, trình tạo mật khẩu mạnh tùy chỉnh độ dài (12–32 ký tự), lọc nhanh (*Tất cả / Có 2FA / Có mật khẩu*), ẩn/hiện tài khoản, tự khóa sau 5 phút và tự xóa clipboard sau 20 giây.
+
+---
+
+### 📁 Cấu trúc project
+* **Thư mục gốc (`index.html`, `style.css`, `app.js`, `crypto.js`, `totp.js`, `sync.js`, `manifest.json`, `sw.js`, `icons/`):** Bản Web / iPhone PWA chạy offline 100%.
+* **`desktop/`:** Mã nguồn C# WPF cho Windows (`B1n Password.exe` + `B1n Password Setup.exe`), build bằng `desktop/build.ps1` (không cần Visual Studio, chỉ cần .NET Framework có sẵn trên Windows).
+
+> **Bảo mật:** Các file dữ liệu cá nhân (`vault.dat`, `b1n_vault.dat`, `sync.cfg`, `*.exe`) đã bị chặn trong `.gitignore` và tuyệt đối không được đưa lên GitHub.
+
+---
+
+### 📱 Cài lên iPhone
+1. Mở **[https://b1ntran.github.io/B1nTranPassword/](https://b1ntran.github.io/B1nTranPassword/)** bằng **Safari**.
+2. Bấm **Chia sẻ** → **Thêm vào Màn hình chính** → **Thêm**.
+3. Bấm **`☁ Sync`** để nối chung Secret Gist với máy tính, hoặc nhập trực tiếp `vault.dat`, sau đó bật **`Face ID: BẬT`**.
