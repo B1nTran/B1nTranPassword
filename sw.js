@@ -1,4 +1,4 @@
-const CACHE_NAME = 'b1n-everyday-v3';
+const CACHE_NAME = 'b1ntran-password-v1';
 const ASSETS = [
   './',
   './index.html',
