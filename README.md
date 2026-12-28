@@ -7,6 +7,7 @@
 1. **🔒 Mật khẩu & 2FA (B1n Password PWA):**
    - Tương thích **100% định dạng file `vault.dat` (`PVLT`)** của bản Windows `B1n Password.exe` (`AES-256-CBC` + `HMAC-SHA256` + `PBKDF2 200,000 vòng`).
    - Hỗ trợ mở khóa nhanh bằng **Face ID / Touch ID** (WebAuthn + khóa `AES-GCM` không thể xuất lưu cục bộ trong `IndexedDB`).
+   - **Đồng bộ PC ↔ Điện thoại (Zero-Knowledge)** qua **GitHub Private Gist** (`☁ Sync`) — dữ liệu được mã hóa `PVLT` trước khi đẩy lên cloud, tự động đồng bộ cả Mật khẩu, 2FA, Streak và Ghi chú.
    - **Nhập / Xuất `vault.dat`**, tạo mật khẩu mạnh, ẩn/hiện tài khoản, tự khóa sau 5 phút, tự xóa clipboard sau 20s.
    - Tích hợp **TOTP 2FA** (RFC 6238) và giải mã trực tiếp link **Google Authenticator Export (`otpauth-migration://`)**, `otpauth://` hoặc Base32.
 2. **🔥 Streak:** Theo dõi thói quen hằng ngày, tính chuỗi hiện tại, kỷ lục và lịch 7 ngày gần nhất.
