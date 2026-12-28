@@ -39,6 +39,9 @@ namespace PasswordVault
         [DataMember]
         public List<AccountEntry> Accounts { get; set; }
 
+        [DataMember(EmitDefaultValue = false)]
+        public string Padding { get; set; }
+
         public VaultData()
         {
             Accounts = new List<AccountEntry>();
@@ -48,13 +51,15 @@ namespace PasswordVault
     public static class VaultCrypto
     {
         private static readonly byte[] MagicHeader = new byte[] { 0x50, 0x56, 0x4C, 0x54 }; // "PVLT"
-        private const byte FormatVersion = 0x01;
+        private const byte FormatVersionV1 = 0x01;
+        private const byte FormatVersionV2 = 0x02;
         private const int SaltSize = 32;
         private const int IvSize = 16;
         private const int KeySize = 32; // 256-bit AES key
         private const int MacKeySize = 32; // 256-bit HMAC key
         private const int MacSize = 32; // SHA-256 output
-        private const int Pbkdf2Iterations = 200000;
+        private const int Pbkdf2IterationsV1 = 200000;
+        private const int Pbkdf2IterationsV2 = 600000;
 
         /// <summary>
         /// PBKDF2-HMAC-SHA256 implementation compatible with .NET Framework 4.x.
@@ -186,10 +191,17 @@ namespace PasswordVault
 
         public static void SaveVault(string filePath, VaultData data, string masterPassword)
         {
+            // Random padding (192..576 random bytes as Base64) hides exact vault size & entry count
+            using (var rng = new RNGCryptoServiceProvider())
+            {
+                int padLen = 192 + NextInt(rng, 384);
+                data.Padding = Convert.ToBase64String(RandomBytes(padLen));
+            }
             byte[] plaintext = Serialize(data);
+            data.Padding = null;
             byte[] salt = RandomBytes(SaltSize);
             byte[] iv = RandomBytes(IvSize);
-            byte[] keyMaterial = DeriveKeyMaterial(masterPassword, salt, Pbkdf2Iterations, KeySize + MacKeySize);
+            byte[] keyMaterial = DeriveKeyMaterial(masterPassword, salt, Pbkdf2IterationsV2, KeySize + MacKeySize);
 
             byte[] encKey = new byte[KeySize];
             byte[] macKey = new byte[MacKeySize];
@@ -222,7 +234,7 @@ namespace PasswordVault
 
                 int pos = 0;
                 Buffer.BlockCopy(MagicHeader, 0, payload, pos, MagicHeader.Length); pos += MagicHeader.Length;
-                payload[pos++] = FormatVersion;
+                payload[pos++] = FormatVersionV2;
                 Buffer.BlockCopy(salt, 0, payload, pos, SaltSize); pos += SaltSize;
                 Buffer.BlockCopy(iv, 0, payload, pos, IvSize); pos += IvSize;
                 Buffer.BlockCopy(ciphertext, 0, payload, pos, ciphertext.Length); pos += ciphertext.Length;
@@ -268,10 +280,11 @@ namespace PasswordVault
                 }
             }
 
-            if (payload[MagicHeader.Length] != FormatVersion)
-            {
-                throw new CryptographicException("Phiên bản file vault không được hỗ trợ.");
-            }
+            byte ver = payload[MagicHeader.Length];
+            int iterations;
+            if (ver == FormatVersionV1) iterations = Pbkdf2IterationsV1;
+            else if (ver == FormatVersionV2) iterations = Pbkdf2IterationsV2;
+            else throw new CryptographicException("Phiên bản file vault không được hỗ trợ.");
 
             int pos = MagicHeader.Length + 1;
             byte[] salt = new byte[SaltSize];
@@ -288,7 +301,7 @@ namespace PasswordVault
             byte[] storedMac = new byte[MacSize];
             Buffer.BlockCopy(payload, headerAndBodyLen, storedMac, 0, MacSize);
 
-            byte[] keyMaterial = DeriveKeyMaterial(masterPassword, salt, Pbkdf2Iterations, KeySize + MacKeySize);
+            byte[] keyMaterial = DeriveKeyMaterial(masterPassword, salt, iterations, KeySize + MacKeySize);
             byte[] encKey = new byte[KeySize];
             byte[] macKey = new byte[MacKeySize];
             Buffer.BlockCopy(keyMaterial, 0, encKey, 0, KeySize);
