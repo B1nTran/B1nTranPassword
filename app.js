@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  const DB_NAME = 'b1n-everyday-db';
+  const DB_NAME = 'b1n-everyday-db'; // Giữ nguyên tên DB để không mất dữ liệu local đã lưu
   const DB_VERSION = 1;
   const STORE_KV = 'kv';
   const AUTO_LOCK_MS = 5 * 60 * 1000;
@@ -94,23 +94,29 @@
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
   }
 
-  function todayKey(offsetDays = 0) {
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    d.setDate(d.getDate() + offsetDays);
-    const p = (n) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-  }
-
   function maskText(text) {
     if (!text) return '';
     if (text.length <= 2) return '•'.repeat(text.length);
     if (text.includes('@')) {
       const [u, dom] = text.split('@');
-      const head = u.slice(0, Math.min(2, u.length));
-      return head + '•••@' + dom;
+      return u.slice(0, Math.min(2, u.length)) + '•••@' + dom;
     }
     return text.slice(0, 2) + '••••' + text.slice(-1);
+  }
+
+  function evaluatePasswordStrength(pw) {
+    if (!pw) return { score: 0, pct: 0, label: 'Chưa nhập', color: 'var(--border-subtle)' };
+    let score = 0;
+    if (pw.length >= 8) score++;
+    if (pw.length >= 12) score++;
+    if (pw.length >= 16) score++;
+    if (/[a-z]/.test(pw) && /[A-Z]/.test(pw)) score++;
+    if (/\d/.test(pw)) score++;
+    if (/[^A-Za-z0-9]/.test(pw)) score++;
+    if (score <= 2) return { score, pct: 25, label: 'Yếu', color: 'var(--danger)' };
+    if (score <= 3) return { score, pct: 50, label: 'Trung bình', color: 'var(--warn)' };
+    if (score <= 4) return { score, pct: 75, label: 'Mạnh', color: 'var(--ok)' };
+    return { score, pct: 100, label: 'Rất mạnh', color: 'var(--ok)' };
   }
 
   function el(tag, attrs, children) {
@@ -130,7 +136,7 @@
     return node;
   }
 
-  // ---------- Modal helper ----------
+  // ---------- Modal ----------
   function openModal(title, bodyNode) {
     $('modalTitle').textContent = title;
     const body = $('modalBody');
@@ -151,7 +157,6 @@
   // ---------- Status banner & Clipboard auto-clear ----------
   let clipTimer = null;
   let clipSeconds = 0;
-  let lastCopiedSecret = null;
 
   function showStatus(msg, active = false, showClearBtn = false) {
     const banner = $('statusBanner');
@@ -174,7 +179,6 @@
         await navigator.clipboard.writeText('');
       }
     } catch { }
-    lastCopiedSecret = null;
     showStatus('Clipboard đã được xóa để bảo mật.', false, false);
     setTimeout(() => { if (!clipTimer) hideStatus(); }, 2500);
   }
@@ -206,7 +210,6 @@
         }, 1200);
       }
       if (isSensitive) {
-        lastCopiedSecret = text;
         clipSeconds = CLIPBOARD_CLEAR_SEC;
         clearInterval(clipTimer);
         showStatus(`Đã copy • Tự xóa clipboard sau ${clipSeconds}s`, true, true);
@@ -236,42 +239,12 @@
     await kvSet('theme', isLight ? 'light' : 'dark');
   });
 
-  // ---------- Navigation ----------
-  function switchTab(tabName) {
-    let activeIdx = 0;
-    document.querySelectorAll('.nav-btn').forEach((b) => {
-      const isAct = b.dataset.tab === tabName;
-      b.classList.toggle('active', isAct);
-      if (isAct) activeIdx = parseInt(b.dataset.idx || '0', 10);
-    });
-    const pill = $('navPill');
-    if (pill) {
-      pill.style.transform = `translateX(calc(${activeIdx * 100}% + ${activeIdx * 6}px))`;
-    }
-    document.querySelectorAll('.tab-panel').forEach((p) => {
-      p.classList.toggle('active', p.id === 'tab-' + tabName);
-    });
-    const titles = {
-      vault: 'B1n Password',
-      streak: 'B1n Streak',
-      clock: 'B1n Clock',
-      notes: 'B1n Notes'
-    };
-    $('headerTitle').textContent = titles[tabName] || 'B1n Everyday';
-    if (tabName === 'vault' && vaultData) refreshTotpDisplay();
-    if (tabName === 'streak') renderHabits();
-    if (tabName === 'notes') renderNotes();
-  }
-
-  document.querySelectorAll('.nav-btn').forEach((btn) => {
-    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
-  });
-
-  // ---------- VAULT STATE (B1n Password) ----------
-  let vaultBytes = null; // Uint8Array (encrypted PVLT)
-  let vaultData = null;  // { Accounts: [] }
+  // ---------- VAULT STATE ----------
+  let vaultBytes = null;
+  let vaultData = null;
   let masterPassword = null;
   let maskUsernames = true;
+  let activeFilter = 'all';
   const revealedIds = new Set();
   let totpInterval = null;
   let totpUpdaters = [];
@@ -292,9 +265,9 @@
     return !!(window.crypto && window.crypto.subtle);
   }
 
-  // ---------- FACE ID / TOUCH ID (WebAuthn + non-extractable AES-GCM key) ----------
+  // ---------- FACE ID / TOUCH ID ----------
   let biometricSupported = false;
-  let faceIdConfig = null; // { credId: Uint8Array, key: CryptoKey, iv: Uint8Array, cipher: Uint8Array }
+  let faceIdConfig = null;
 
   async function detectBiometrics() {
     try {
@@ -329,34 +302,26 @@
   function updateFaceIdButtons() {
     const hasExisting = vaultBytes && vaultBytes.length > 0;
     const canShowUnlock = hasExisting && biometricSupported && !!faceIdConfig && cryptoAvailable();
-    const unlockBtn = $('faceIdUnlockBtn');
-    if (unlockBtn) unlockBtn.classList.toggle('hidden', !canShowUnlock);
+    $('faceIdUnlockBtn').classList.toggle('hidden', !canShowUnlock);
 
     const setupBtn = $('faceIdSetupBtn');
-    if (setupBtn) {
-      setupBtn.classList.toggle('hidden', !biometricSupported || !cryptoAvailable());
-      setupBtn.textContent = faceIdConfig ? 'Face ID: BẬT' : 'Face ID: Tắt';
-      setupBtn.classList.toggle('btn-primary', !!faceIdConfig);
-      setupBtn.classList.toggle('btn-secondary', !faceIdConfig);
-    }
+    setupBtn.classList.toggle('hidden', !biometricSupported || !cryptoAvailable());
+    setupBtn.textContent = faceIdConfig ? 'Face ID: BẬT' : 'Face ID: Tắt';
+    setupBtn.classList.toggle('btn-primary', !!faceIdConfig);
+    setupBtn.classList.toggle('btn-secondary', !faceIdConfig);
   }
 
   async function encryptMasterForFaceId(pw, credIdBytes) {
     const key = await crypto.subtle.generateKey(
       { name: 'AES-GCM', length: 256 },
-      false, // non-extractable inside IndexedDB
+      false,
       ['encrypt', 'decrypt']
     );
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const encoded = new TextEncoder().encode(pw);
     try {
       const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded);
-      const cfg = {
-        credId: credIdBytes,
-        key,
-        iv,
-        cipher: new Uint8Array(cipherBuf)
-      };
+      const cfg = { credId: credIdBytes, key, iv, cipher: new Uint8Array(cipherBuf) };
       await kvSet('faceid_cfg', cfg);
       faceIdConfig = cfg;
     } finally {
@@ -371,8 +336,8 @@
     const cred = await navigator.credentials.create({
       publicKey: {
         challenge,
-        rp: { name: 'B1n Everyday', id: location.hostname },
-        user: { id: userId, name: 'b1n-vault', displayName: 'B1n Password' },
+        rp: { name: 'B1nTranPassword', id: location.hostname },
+        user: { id: userId, name: 'b1n-vault', displayName: 'B1nTranPassword' },
         pubKeyCredParams: [
           { type: 'public-key', alg: -7 },
           { type: 'public-key', alg: -257 }
@@ -405,11 +370,7 @@
         publicKey: {
           challenge,
           rpId: location.hostname,
-          allowCredentials: [{
-            id: faceIdConfig.credId,
-            type: 'public-key',
-            transports: ['internal']
-          }],
+          allowCredentials: [{ id: faceIdConfig.credId, type: 'public-key', transports: ['internal'] }],
           userVerification: 'required',
           timeout: 60000
         }
@@ -442,7 +403,6 @@
 
   function triggerLockShake() {
     const box = $('vaultLockedView');
-    if (!box) return;
     box.classList.remove('shake');
     void box.offsetWidth;
     box.classList.add('shake');
@@ -477,9 +437,9 @@
     $('unlockBtn').textContent = hasExisting ? 'Mở khóa' : 'Tạo kho mới & Mã hóa';
     $('lockSub').textContent = hasExisting
       ? 'Nhập mật khẩu chính hoặc dùng Face ID để giải mã kho (chuẩn PVLT).'
-      : 'Tạo mật khẩu chính để khởi tạo kho mới, hoặc nhập file vault.dat từ máy tính.';
+      : 'Tạo mật khẩu chính để khởi tạo kho mới, hoặc tải từ GitHub Gist / nhập vault.dat.';
     if (!cryptoAvailable()) {
-      $('lockMsg').textContent = '⚠ Trình duyệt đang ở kết nối không bảo mật (HTTP). Hãy mở bằng HTTPS (GitHub Pages) để bật mã hóa AES-256.';
+      $('lockMsg').textContent = '⚠ Trình duyệt đang ở HTTP. Hãy mở qua HTTPS (GitHub Pages) để bật mã hóa AES-256.';
       $('lockMsg').classList.add('err');
       $('unlockBtn').disabled = true;
     } else {
@@ -533,20 +493,22 @@
     if (!pw) {
       msgEl.textContent = 'Vui lòng nhập mật khẩu chính.';
       msgEl.classList.add('err');
+      triggerLockShake();
       return;
     }
 
     const hasExisting = vaultBytes && vaultBytes.length > 0;
     if (!hasExisting) {
-      const confirm = $('confirmPwInput').value;
+      const confirmPw = $('confirmPwInput').value;
       if (pw.length < 4) {
         msgEl.textContent = 'Mật khẩu chính nên dài ít nhất 4 ký tự.';
         msgEl.classList.add('err');
         return;
       }
-      if (pw !== confirm) {
+      if (pw !== confirmPw) {
         msgEl.textContent = 'Mật khẩu xác nhận không khớp.';
         msgEl.classList.add('err');
+        triggerLockShake();
         return;
       }
       $('unlockBtn').disabled = true;
@@ -597,11 +559,11 @@
   $('lockVaultBtn').addEventListener('click', () => lockVault('Đã khóa kho mật khẩu.'));
 
   $('resetVaultBtnLock').addEventListener('click', async () => {
-    if (!confirm('Xóa kho hiện tại trên trình duyệt này? Hãy chắc chắn bạn đã có file backup vault.dat!')) return;
+    if (!confirm('Xóa kho hiện tại trên trình duyệt này? Hãy chắc chắn bạn đã sao lưu vault.dat hoặc đã đồng bộ Gist!')) return;
     await kvDel('vault_pvlt');
     await clearFaceIdConfig();
     vaultBytes = null;
-    lockVault('Đã xóa kho cũ. Bạn có thể tạo mới hoặc nhập vault.dat.');
+    lockVault('Đã xóa kho cũ. Bạn có thể tạo mới, tải từ Gist hoặc nhập vault.dat.');
   });
 
   // Import / Export vault.dat
@@ -615,7 +577,7 @@
     try {
       const buf = new Uint8Array(await file.arrayBuffer());
       if (buf.length < 85 || buf[0] !== 0x50 || buf[1] !== 0x56 || buf[2] !== 0x4C || buf[3] !== 0x54) {
-        alert('File không phải định dạng chuẩn B1n Password (PVLT).');
+        alert('File không phải định dạng chuẩn B1nTranPassword (PVLT).');
         return;
       }
       vaultBytes = buf;
@@ -630,7 +592,7 @@
   $('exportVaultBtn').addEventListener('click', async () => {
     if (!vaultData || !masterPassword) return;
     try {
-      await saveVaultToStorage();
+      await saveVaultToStorage(true);
       const blob = new Blob([vaultBytes], { type: 'application/octet-stream' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -640,13 +602,13 @@
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showStatus('Đã xuất file vault.dat (mở trực tiếp được trên B1n Password PC).', false, false);
+      showStatus('Đã xuất file vault.dat (mở trực tiếp được trên B1n Password Windows).', false, false);
     } catch (err) {
       alert('Lỗi xuất file: ' + err.message);
     }
   });
 
-  // Search & Mask toggle
+  // Search, Filter & Mask toggle
   $('vaultSearch').addEventListener('input', renderAccounts);
   $('toggleMaskBtn').addEventListener('click', () => {
     maskUsernames = !maskUsernames;
@@ -654,12 +616,18 @@
     renderAccounts();
   });
 
+  document.querySelectorAll('.filter-pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeFilter = btn.dataset.filter || 'all';
+      document.querySelectorAll('.filter-pill').forEach((b) => b.classList.toggle('active', b === btn));
+      renderAccounts();
+    });
+  });
+
   async function refreshTotpDisplay() {
     if (!totpUpdaters.length) return;
     const rem = TotpHelper.getRemainingSeconds(30);
-    for (const fn of totpUpdaters) {
-      await fn(rem);
-    }
+    for (const fn of totpUpdaters) await fn(rem);
   }
 
   function renderAccounts() {
@@ -670,8 +638,15 @@
     totpInterval = null;
 
     if (!vaultData) return;
+    const all = vaultData.Accounts || [];
+    $('cntAll').textContent = String(all.length);
+    $('cnt2fa').textContent = String(all.filter((a) => !!a.TotpSecret).length);
+    $('cntPwd').textContent = String(all.filter((a) => !!a.Password).length);
+
     const q = $('vaultSearch').value.trim().toLowerCase();
-    const accounts = vaultData.Accounts.filter((a) => {
+    const accounts = all.filter((a) => {
+      if (activeFilter === '2fa' && !a.TotpSecret) return false;
+      if (activeFilter === 'pwd' && !a.Password) return false;
       if (!q) return true;
       return [a.Title, a.Username, a.Note].some((s) => String(s || '').toLowerCase().includes(q));
     });
@@ -679,19 +654,18 @@
     if (!accounts.length) {
       list.appendChild(el('div', {
         class: 'empty-state',
-        text: vaultData.Accounts.length
-          ? 'Không tìm thấy tài khoản khớp từ khóa.'
-          : 'Chưa có tài khoản nào. Bấm "+ Thêm TK", "+ Nhập 2FA" hoặc "⤓ Nhập" file vault.dat.'
+        text: all.length
+          ? 'Không tìm thấy tài khoản khớp bộ lọc / từ khóa.'
+          : 'Kho đang trống. Bấm "+ Thêm TK", "+ Nhập 2FA", hoặc "☁ Sync" để tải từ Gist.'
       }));
       return;
     }
 
-    let accIdx = 0;
+    let idx = 0;
     for (const acc of accounts) {
-      const card = el('div', { class: 'card card-anim', style: `animation-delay:${Math.min(accIdx++ * 30, 210)}ms;` });
+      const card = el('div', { class: 'card card-anim', style: `animation-delay:${Math.min(idx++ * 28, 210)}ms;` });
 
-      // Row 1: Title + actions
-      const header = el('div', { class: 'row-between' }, [
+      card.appendChild(el('div', { class: 'row-between' }, [
         el('div', { class: 'acc-title', text: acc.Title || '(Không tên)' }),
         el('div', { class: 'row', style: 'gap:5px;flex-shrink:0;' }, [
           el('button', {
@@ -713,10 +687,8 @@
             }
           })
         ])
-      ]);
-      card.appendChild(header);
+      ]));
 
-      // Row 2: Username
       if (acc.Username) {
         const copyUserBtn = el('button', { class: 'btn btn-secondary btn-sm', type: 'button', text: 'Copy TK' });
         copyUserBtn.addEventListener('click', () => copySecret(acc.Username, copyUserBtn, false));
@@ -729,7 +701,6 @@
         ]));
       }
 
-      // Row 3: Password
       if (acc.Password) {
         const isRev = revealedIds.has(acc.Id);
         const revBtn = el('button', {
@@ -754,20 +725,23 @@
         ]));
       }
 
-      // Row 4: TOTP 2FA
       if (acc.TotpSecret) {
         const codeEl = el('span', { class: 'totp-code', text: '--- ---' });
         const badgeEl = el('span', { class: 'totp-badge', text: '30s' });
+        const barFill = el('div', { class: 'totp-bar-fill', style: 'width:100%;' });
         const copy2FaBtn = el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: 'Copy 2FA' });
         let latestRaw = '';
         copy2FaBtn.addEventListener('click', () => copySecret(latestRaw, copy2FaBtn, true));
 
-        card.appendChild(el('div', { class: 'acc-row' }, [
-          el('div', { class: 'acc-meta' }, [
-            el('div', { class: 'acc-lbl', text: 'Mã 2FA (TOTP)' }),
-            el('div', { class: 'row', style: 'gap:8px;margin-top:2px;' }, [codeEl, badgeEl])
+        card.appendChild(el('div', { class: 'acc-row', style: 'flex-direction:column;align-items:stretch;gap:0;' }, [
+          el('div', { class: 'row-between' }, [
+            el('div', { class: 'acc-meta' }, [
+              el('div', { class: 'acc-lbl', text: 'Mã 2FA (TOTP)' }),
+              el('div', { class: 'row', style: 'gap:8px;margin-top:2px;' }, [codeEl, badgeEl])
+            ]),
+            copy2FaBtn
           ]),
-          copy2FaBtn
+          el('div', { class: 'totp-bar-track' }, [barFill])
         ]));
 
         totpUpdaters.push(async (rem) => {
@@ -776,14 +750,16 @@
             latestRaw = raw;
             codeEl.textContent = TotpHelper.formatCode(raw);
             badgeEl.textContent = `${rem}s`;
-            badgeEl.classList.toggle('low', rem <= 5);
+            const low = rem <= 5;
+            badgeEl.classList.toggle('low', low);
+            barFill.classList.toggle('low', low);
+            barFill.style.width = `${Math.round((rem / 30) * 100)}%`;
           } catch {
             codeEl.textContent = 'Lỗi key';
           }
         });
       }
 
-      // Row 5: Note
       if (acc.Note) {
         card.appendChild(el('div', { class: 'acc-note', text: acc.Note }));
       }
@@ -797,7 +773,7 @@
     }
   }
 
-  // Add / Edit Account Modal
+  // Add / Edit Account Modal (with live Password Strength Meter & Length Slider)
   function openAccountModal(existing = null) {
     const isEdit = !!existing;
     const form = el('form');
@@ -805,6 +781,20 @@
     const titleIn = el('input', { class: 'input', type: 'text', placeholder: 'VD: Google, GitHub, Facebook...', value: existing ? (existing.Title || '') : '' });
     const userIn = el('input', { class: 'input', type: 'text', placeholder: 'Email / số điện thoại / username', value: existing ? (existing.Username || '') : '' });
     const pwIn = el('input', { class: 'input grow', type: 'password', placeholder: 'Mật khẩu tài khoản', value: existing ? (existing.Password || '') : '' });
+    const lenSlider = el('input', { type: 'range', min: '12', max: '32', value: '18', style: 'width:90px;accent-color:var(--primary-bg);' });
+    const lenLabel = el('span', { text: '18 ký tự', style: 'font-size:11px;color:var(--text-secondary);min-width:52px;' });
+    const strFill = el('div', { class: 'strength-fill' });
+    const strLabel = el('span', { text: 'Độ mạnh: Chưa nhập' });
+
+    function updateStrength() {
+      const st = evaluatePasswordStrength(pwIn.value);
+      strFill.style.width = st.pct + '%';
+      strFill.style.backgroundColor = st.color;
+      strLabel.textContent = `Độ mạnh: ${st.label}` + (pwIn.value ? ` (${pwIn.value.length} ký tự)` : '');
+    }
+    pwIn.addEventListener('input', updateStrength);
+    lenSlider.addEventListener('input', () => { lenLabel.textContent = lenSlider.value + ' ký tự'; });
+
     const totpIn = el('input', { class: 'input', type: 'text', placeholder: 'Base32 hoặc link otpauth:// (tùy chọn)', value: existing ? (existing.TotpSecret || '') : '' });
     const noteIn = el('textarea', { class: 'textarea', placeholder: 'Ghi chú thêm (mã khôi phục, liên kết...)' });
     if (existing && existing.Note) noteIn.value = existing.Note;
@@ -822,11 +812,12 @@
     const genBtn = el('button', {
       class: 'btn btn-secondary btn-sm',
       type: 'button',
-      text: 'Tạo MK',
+      text: '⚡ Tạo MK',
       onclick: () => {
-        pwIn.value = VaultCrypto.generateStrongPassword(16);
+        pwIn.value = VaultCrypto.generateStrongPassword(parseInt(lenSlider.value, 10) || 18);
         pwIn.type = 'text';
         eyeBtn.textContent = 'Ẩn';
+        updateStrength();
       }
     });
 
@@ -834,16 +825,22 @@
     form.appendChild(el('div', { class: 'field' }, [el('label', { class: 'field-label', text: 'Tài khoản / Email' }), userIn]));
     form.appendChild(el('div', { class: 'field' }, [
       el('label', { class: 'field-label', text: 'Mật khẩu' }),
-      el('div', { class: 'row', style: 'gap:6px;' }, [pwIn, eyeBtn, genBtn])
+      el('div', { class: 'row', style: 'gap:6px;' }, [pwIn, eyeBtn, genBtn]),
+      el('div', { class: 'strength-wrap' }, [
+        el('div', { class: 'strength-track' }, [strFill]),
+        el('div', { class: 'strength-meta' }, [
+          strLabel,
+          el('div', { class: 'row', style: 'gap:6px;' }, [lenSlider, lenLabel])
+        ])
+      ])
     ]));
     form.appendChild(el('div', { class: 'field' }, [el('label', { class: 'field-label', text: 'Khóa 2FA (Tùy chọn)' }), totpIn]));
     form.appendChild(el('div', { class: 'field' }, [el('label', { class: 'field-label', text: 'Ghi chú' }), noteIn]));
 
-    const actions = el('div', { class: 'row', style: 'justify-content:flex-end;margin-top:8px;' }, [
+    form.appendChild(el('div', { class: 'row', style: 'justify-content:flex-end;margin-top:8px;' }, [
       el('button', { class: 'btn btn-secondary', type: 'button', text: 'Hủy', onclick: closeModal }),
       el('button', { class: 'btn btn-primary', type: 'submit', text: 'Lưu & Mã hóa' })
-    ]);
-    form.appendChild(actions);
+    ]));
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -886,6 +883,7 @@
       renderAccounts();
     });
 
+    updateStrength();
     openModal(isEdit ? 'Sửa tài khoản' : 'Thêm tài khoản mới', form);
   }
 
@@ -894,12 +892,11 @@
   // Import Google Authenticator Modal
   $('import2FaBtn').addEventListener('click', () => {
     const form = el('form');
-    const hint = el('div', {
+    form.appendChild(el('div', {
       class: 'hint',
       text: 'Hỗ trợ: link Google Authenticator Export (otpauth-migration://offline?data=...), link otpauth://totp/..., hoặc chuỗi khóa Base32.'
-    });
+    }));
     const inArea = el('textarea', { class: 'textarea', placeholder: 'Dán link otpauth-migration:// hoặc khóa Base32 vào đây...' });
-    form.appendChild(hint);
     form.appendChild(el('div', { class: 'field' }, [el('label', { class: 'field-label', text: 'Nội dung 2FA' }), inArea]));
     form.appendChild(el('div', { class: 'row', style: 'justify-content:flex-end;' }, [
       el('button', { class: 'btn btn-secondary', type: 'button', text: 'Hủy', onclick: closeModal }),
@@ -965,411 +962,13 @@
     openModal('Đổi mật khẩu chính', form);
   });
 
-  // ---------- STREAK ----------
-  let habits = [];
-
-  function calcCurrentStreak(datesSet) {
-    let count = 0;
-    let offset = datesSet.has(todayKey(0)) ? 0 : -1;
-    while (datesSet.has(todayKey(offset))) {
-      count++;
-      offset--;
-    }
-    return count;
-  }
-
-  function calcBestStreak(dates) {
-    if (!dates.length) return 0;
-    const sorted = Array.from(new Set(dates)).sort();
-    let best = 1, cur = 1;
-    for (let i = 1; i < sorted.length; i++) {
-      const prev = new Date(sorted[i - 1] + 'T00:00:00');
-      const curr = new Date(sorted[i] + 'T00:00:00');
-      const diff = Math.round((curr - prev) / 86400000);
-      if (diff === 1) { cur++; if (cur > best) best = cur; }
-      else cur = 1;
-    }
-    return best;
-  }
-
-  async function saveHabits(skipSync = false) {
-    await kvSet('habits', habits);
-    await kvSet('local_updated_at', new Date().toISOString());
-    if (!skipSync) scheduleAutoPush();
-  }
-
-  function renderHabits() {
-    const list = $('habitList');
-    list.innerHTML = '';
-    const tKey = todayKey(0);
-    let doneToday = 0;
-
-    if (!habits.length) {
-      $('streakSummary').textContent = 'Hôm nay: 0/0 hoàn thành';
-      list.appendChild(el('div', { class: 'empty-state', text: 'Chưa có mục tiêu nào. Bấm "+ Thêm mục tiêu" để bắt đầu giữ chuỗi.' }));
-      return;
-    }
-
-    const dayLabels = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
-    for (const h of habits) {
-      const set = new Set(h.dates || []);
-      const isDone = set.has(tKey);
-      if (isDone) doneToday++;
-      const cur = calcCurrentStreak(set);
-      const best = calcBestStreak(h.dates || []);
-
-      const checkBtn = el('button', {
-        class: isDone ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm',
-        type: 'button',
-        text: isDone ? '✓ Đã xong' : 'Check-in',
-        onclick: async () => {
-          const s = new Set(h.dates || []);
-          if (s.has(tKey)) s.delete(tKey);
-          else s.add(tKey);
-          h.dates = Array.from(s);
-          await saveHabits();
-          renderHabits();
-        }
-      });
-
-      const delBtn = el('button', {
-        class: 'btn btn-danger btn-sm',
-        type: 'button',
-        text: 'Xóa',
-        onclick: async () => {
-          if (!confirm(`Xóa mục tiêu "${h.name}"?`)) return;
-          habits = habits.filter((x) => x.id !== h.id);
-          await saveHabits();
-          renderHabits();
-        }
-      });
-
-      const week = el('div', { class: 'week-strip' });
-      for (let off = -6; off <= 0; off++) {
-        const k = todayKey(off);
-        const dt = new Date(k + 'T00:00:00');
-        const cls = 'day-dot' + (set.has(k) ? ' done' : '') + (off === 0 ? ' today' : '');
-        week.appendChild(el('div', { class: cls, text: dayLabels[dt.getDay()] }));
-      }
-
-      const card = el('div', { class: 'card card-anim', style: `animation-delay:${Math.min(habits.indexOf(h) * 35, 210)}ms;` }, [
-        el('div', { class: 'row-between' }, [
-          el('div', { class: 'grow' }, [
-            el('div', { class: 'acc-title', text: h.name }),
-            el('div', { style: 'font-size:12px;color:var(--text-secondary);margin-top:2px;', text: `Kỷ lục: ${best} ngày` })
-          ]),
-          el('div', { class: 'row', style: 'gap:8px;flex-shrink:0;' }, [
-            el('div', { style: 'text-align:right;' }, [
-              el('div', { class: 'streak-count', text: `🔥 ${cur}` })
-            ])
-          ])
-        ]),
-        week,
-        el('div', { class: 'row-between', style: 'margin-top:10px;' }, [
-          checkBtn,
-          delBtn
-        ])
-      ]);
-      list.appendChild(card);
-    }
-
-    $('streakSummary').textContent = `Hôm nay: ${doneToday}/${habits.length} hoàn thành`;
-  }
-
-  $('addHabitBtn').addEventListener('click', () => {
-    const form = el('form');
-    const nameIn = el('input', { class: 'input', type: 'text', placeholder: 'VD: Ôn Vật lý 30 phút, Tập thể dục, Đọc sách...' });
-    form.appendChild(el('div', { class: 'field' }, [el('label', { class: 'field-label', text: 'Tên thói quen / mục tiêu' }), nameIn]));
-    form.appendChild(el('div', { class: 'row', style: 'justify-content:flex-end;' }, [
-      el('button', { class: 'btn btn-secondary', type: 'button', text: 'Hủy', onclick: closeModal }),
-      el('button', { class: 'btn btn-primary', type: 'submit', text: 'Thêm' })
-    ]));
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const name = nameIn.value.trim();
-      if (!name) return;
-      habits.unshift({ id: uid(), name, dates: [] });
-      await saveHabits();
-      closeModal();
-      renderHabits();
-    });
-    openModal('Thêm mục tiêu Streak', form);
-  });
-
-  // ---------- CLOCK / STOPWATCH / TIMER ----------
-  document.querySelectorAll('.seg-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
-      const mode = btn.dataset.clockMode;
-      $('clockNowPane').classList.toggle('hidden', mode !== 'now');
-      $('clockStopwatchPane').classList.toggle('hidden', mode !== 'stopwatch');
-      $('clockTimerPane').classList.toggle('hidden', mode !== 'timer');
-    });
-  });
-
-  function updateLiveClock() {
-    const d = new Date();
-    const p = (n) => String(n).padStart(2, '0');
-    $('liveClock').textContent = `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-    const days = ['Chủ nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
-    $('liveDate').textContent = `${days[d.getDay()]}, ${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`;
-  }
-  updateLiveClock();
-  setInterval(updateLiveClock, 500);
-
-  // Stopwatch
-  let swRunning = false;
-  let swStartAt = 0;
-  let swElapsed = 0;
-  let swRaf = null;
-  let swLaps = [];
-
-  function fmtSw(ms) {
-    const centis = Math.floor(ms / 10);
-    const cs = centis % 100;
-    const totalSec = Math.floor(ms / 1000);
-    const s = totalSec % 60;
-    const m = Math.floor(totalSec / 60) % 60;
-    const h = Math.floor(totalSec / 3600);
-    const p = (n) => String(n).padStart(2, '0');
-    return (h > 0 ? `${p(h)}:` : '') + `${p(m)}:${p(s)}.${p(cs)}`;
-  }
-
-  function swTick() {
-    if (!swRunning) return;
-    $('swDisplay').textContent = fmtSw(swElapsed + (performance.now() - swStartAt));
-    swRaf = requestAnimationFrame(swTick);
-  }
-
-  $('swStartBtn').addEventListener('click', () => {
-    if (swRunning) {
-      swElapsed += performance.now() - swStartAt;
-      swRunning = false;
-      cancelAnimationFrame(swRaf);
-      $('swStartBtn').textContent = 'Tiếp tục';
-    } else {
-      swStartAt = performance.now();
-      swRunning = true;
-      $('swStartBtn').textContent = 'Tạm dừng';
-      swTick();
-    }
-  });
-
-  $('swLapBtn').addEventListener('click', () => {
-    const cur = swRunning ? swElapsed + (performance.now() - swStartAt) : swElapsed;
-    if (cur <= 0) return;
-    swLaps.unshift(fmtSw(cur));
-    const list = $('swLaps');
-    list.innerHTML = '';
-    swLaps.forEach((val, idx) => {
-      list.appendChild(el('div', { class: 'lap-item' }, [
-        el('span', { text: `Vòng ${swLaps.length - idx}` }),
-        el('span', { text: val })
-      ]));
-    });
-  });
-
-  $('swResetBtn').addEventListener('click', () => {
-    swRunning = false;
-    swElapsed = 0;
-    swLaps = [];
-    cancelAnimationFrame(swRaf);
-    $('swDisplay').textContent = '00:00.00';
-    $('swStartBtn').textContent = 'Bắt đầu';
-    $('swLaps').innerHTML = '';
-  });
-
-  // Countdown Timer / Pomodoro
-  let tmDurationMs = 25 * 60 * 1000;
-  let tmLeftMs = tmDurationMs;
-  let tmRunning = false;
-  let tmEndAt = 0;
-  let tmInterval = null;
-
-  function fmtTimer(ms) {
-    const totalSec = Math.max(0, Math.ceil(ms / 1000));
-    const h = Math.floor(totalSec / 3600);
-    const m = Math.floor((totalSec % 3600) / 60);
-    const s = totalSec % 60;
-    const p = (n) => String(n).padStart(2, '0');
-    return h > 0 ? `${p(h)}:${p(m)}:${p(s)}` : `${p(m)}:${p(s)}`;
-  }
-
-  function playBeep() {
-    try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      for (let i = 0; i < 3; i++) {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.value = 880;
-        gain.gain.value = 0.14;
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        const st = ctx.currentTime + i * 0.25;
-        osc.start(st);
-        osc.stop(st + 0.16);
-      }
-    } catch { }
-  }
-
-  function setTimerMinutes(min) {
-    const m = Math.max(1, Math.min(180, parseInt(min, 10) || 25));
-    tmRunning = false;
-    clearInterval(tmInterval);
-    tmDurationMs = m * 60 * 1000;
-    tmLeftMs = tmDurationMs;
-    $('tmCustomMin').value = String(m);
-    $('tmDisplay').textContent = fmtTimer(tmLeftMs);
-    $('tmStartBtn').textContent = 'Bắt đầu';
-  }
-
-  document.querySelectorAll('.tm-preset').forEach((b) => {
-    b.addEventListener('click', () => setTimerMinutes(b.dataset.min));
-  });
-  $('tmSetBtn').addEventListener('click', () => setTimerMinutes($('tmCustomMin').value));
-
-  $('tmStartBtn').addEventListener('click', () => {
-    if (tmRunning) {
-      tmLeftMs = Math.max(0, tmEndAt - Date.now());
-      tmRunning = false;
-      clearInterval(tmInterval);
-      $('tmStartBtn').textContent = 'Tiếp tục';
-    } else {
-      if (tmLeftMs <= 0) tmLeftMs = tmDurationMs;
-      tmEndAt = Date.now() + tmLeftMs;
-      tmRunning = true;
-      $('tmStartBtn').textContent = 'Tạm dừng';
-      tmInterval = setInterval(() => {
-        tmLeftMs = tmEndAt - Date.now();
-        if (tmLeftMs <= 0) {
-          tmLeftMs = 0;
-          tmRunning = false;
-          clearInterval(tmInterval);
-          $('tmDisplay').textContent = '00:00';
-          $('tmStartBtn').textContent = 'Bắt đầu';
-          playBeep();
-          showStatus('⏰ Đã hết giờ đếm ngược!', true, false);
-        } else {
-          $('tmDisplay').textContent = fmtTimer(tmLeftMs);
-        }
-      }, 200);
-    }
-  });
-
-  $('tmResetBtn').addEventListener('click', () => setTimerMinutes(Math.round(tmDurationMs / 60000)));
-
-  // ---------- NOTES ----------
-  let notes = [];
-  async function saveNotes(skipSync = false) {
-    await kvSet('notes', notes);
-    await kvSet('local_updated_at', new Date().toISOString());
-    if (!skipSync) scheduleAutoPush();
-  }
-
-  function renderNotes() {
-    const list = $('noteList');
-    list.innerHTML = '';
-    const q = $('noteSearch').value.trim().toLowerCase();
-    const sorted = notes
-      .filter((n) => !q || String(n.title || '').toLowerCase().includes(q) || String(n.body || '').toLowerCase().includes(q))
-      .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
-
-    if (!sorted.length) {
-      list.appendChild(el('div', {
-        class: 'empty-state',
-        text: notes.length ? 'Không tìm thấy ghi chú phù hợp.' : 'Chưa có ghi chú nào. Bấm "+ Ghi chú" để tạo.'
-      }));
-      return;
-    }
-
-    let noteIdx = 0;
-    for (const n of sorted) {
-      const card = el('div', { class: 'card card-anim', style: `animation-delay:${Math.min(noteIdx++ * 30, 210)}ms;` }, [
-        el('div', { class: 'row-between' }, [
-          el('div', { class: 'note-title', text: (n.pinned ? '📌 ' : '') + (n.title || '(Không tiêu đề)') }),
-          el('div', { class: 'row', style: 'gap:5px;flex-shrink:0;' }, [
-            el('button', {
-              class: 'btn btn-secondary btn-sm',
-              type: 'button',
-              text: n.pinned ? 'Bỏ ghim' : 'Ghim',
-              onclick: async () => {
-                n.pinned = !n.pinned;
-                await saveNotes();
-                renderNotes();
-              }
-            }),
-            el('button', {
-              class: 'btn btn-secondary btn-sm',
-              type: 'button',
-              text: 'Sửa',
-              onclick: () => openNoteModal(n)
-            }),
-            el('button', {
-              class: 'btn btn-danger btn-sm',
-              type: 'button',
-              text: 'Xóa',
-              onclick: async () => {
-                if (!confirm(`Xóa ghi chú "${n.title || 'này'}"?`)) return;
-                notes = notes.filter((x) => x.id !== n.id);
-                await saveNotes();
-                renderNotes();
-              }
-            })
-          ])
-        ]),
-        n.body ? el('div', { class: 'note-body', text: n.body }) : null,
-        el('div', { class: 'note-time', text: `Cập nhật: ${n.updatedAt || ''}` })
-      ]);
-      list.appendChild(card);
-    }
-  }
-
-  function openNoteModal(existing = null) {
-    const isEdit = !!existing;
-    const form = el('form');
-    const titleIn = el('input', { class: 'input', type: 'text', placeholder: 'Tiêu đề ghi chú...', value: existing ? (existing.title || '') : '' });
-    const bodyIn = el('textarea', { class: 'textarea', style: 'min-height:150px;', placeholder: 'Nội dung ghi chú...' });
-    if (existing && existing.body) bodyIn.value = existing.body;
-
-    form.appendChild(el('div', { class: 'field' }, [el('label', { class: 'field-label', text: 'Tiêu đề' }), titleIn]));
-    form.appendChild(el('div', { class: 'field' }, [el('label', { class: 'field-label', text: 'Nội dung' }), bodyIn]));
-    form.appendChild(el('div', { class: 'row', style: 'justify-content:flex-end;' }, [
-      el('button', { class: 'btn btn-secondary', type: 'button', text: 'Hủy', onclick: closeModal }),
-      el('button', { class: 'btn btn-primary', type: 'submit', text: 'Lưu ghi chú' })
-    ]));
-
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const title = titleIn.value.trim();
-      const body = bodyIn.value.trim();
-      if (!title && !body) { alert('Hãy nhập tiêu đề hoặc nội dung.'); return; }
-      if (isEdit) {
-        existing.title = title;
-        existing.body = body;
-        existing.updatedAt = nowIsoLocal();
-      } else {
-        notes.unshift({ id: uid(), title, body, pinned: false, updatedAt: nowIsoLocal() });
-      }
-      await saveNotes();
-      closeModal();
-      renderNotes();
-    });
-
-    openModal(isEdit ? 'Sửa ghi chú' : 'Ghi chú mới', form);
-  }
-
-  $('addNoteBtn').addEventListener('click', () => openNoteModal(null));
-  $('noteSearch').addEventListener('input', renderNotes);
-
   // ---------- GITHUB PRIVATE GIST SYNC ----------
-  let syncCfg = null; // { token, gistId, autoPush, lastSync }
+  let syncCfg = null;
   let autoPushTimer = null;
   let syncBusy = false;
 
   function updateSyncButtonUI(state = 'idle') {
     const btn = $('syncBtn');
-    if (!btn) return;
     if (state === 'syncing') {
       btn.textContent = '☁ Đang đồng bộ...';
       btn.disabled = true;
@@ -1383,9 +982,7 @@
     return {
       version: 1,
       updatedAt: new Date().toISOString(),
-      vault_pvlt_b64: vaultBytes && vaultBytes.length ? VaultCrypto.uint8ToBase64(vaultBytes) : '',
-      habits: Array.isArray(habits) ? habits : [],
-      notes: Array.isArray(notes) ? notes : []
+      vault_pvlt_b64: vaultBytes && vaultBytes.length ? VaultCrypto.uint8ToBase64(vaultBytes) : ''
     };
   }
 
@@ -1399,19 +996,9 @@
         vaultChanged = true;
       }
     }
-    if (Array.isArray(remote.habits)) {
-      habits = remote.habits;
-      await kvSet('habits', habits);
-    }
-    if (Array.isArray(remote.notes)) {
-      notes = remote.notes;
-      await kvSet('notes', notes);
-    }
     if (remote.updatedAt) {
       await kvSet('local_updated_at', remote.updatedAt);
     }
-
-    // Nếu đang mở khóa và có masterPassword thì giải mã lại luôn dữ liệu mới
     if (vaultChanged && vaultData && masterPassword) {
       try {
         vaultData = await VaultCrypto.decryptVault(vaultBytes, masterPassword);
@@ -1422,9 +1009,7 @@
     } else if (vaultChanged && !vaultData) {
       updateLockView();
     }
-    renderHabits();
-    renderNotes();
-    if (!silent) showStatus('✓ Đã tải & cập nhật dữ liệu mới nhất từ GitHub Gist!', true, false);
+    if (!silent) showStatus('✓ Đã tải kho mật khẩu mới nhất từ GitHub Gist!', true, false);
   }
 
   async function doPushSync(silent = false) {
@@ -1438,9 +1023,8 @@
     try {
       const payload = buildSyncPayload();
       let res;
-      if (syncCfg.gistId) {
-        res = await GistSync.pushGist(syncCfg.token, syncCfg.gistId, payload);
-      } else {
+      if (syncCfg.gistId) res = await GistSync.pushGist(syncCfg.token, syncCfg.gistId, payload);
+      else {
         res = await GistSync.createGist(syncCfg.token, payload);
         syncCfg.gistId = res.gistId;
       }
@@ -1469,9 +1053,7 @@
       if (onlyIfNewer) {
         const localTs = await kvGet('local_updated_at', '');
         const hasLocalVault = vaultBytes && vaultBytes.length > 0;
-        if (hasLocalVault && localTs && remote.updatedAt && remote.updatedAt <= localTs) {
-          return;
-        }
+        if (hasLocalVault && localTs && remote.updatedAt && remote.updatedAt <= localTs) return;
       }
       await applyPulledPayload(remote, silent);
       syncCfg.lastSync = nowIsoLocal();
@@ -1498,7 +1080,7 @@
     hint.appendChild(el('strong', { text: 'gist' }));
     hint.appendChild(document.createTextNode(' — '));
     hint.appendChild(el('a', {
-      href: 'https://github.com/settings/tokens/new?scopes=gist&description=B1n-Everyday-Sync',
+      href: 'https://github.com/settings/tokens/new?scopes=gist&description=B1nTranPassword-Sync',
       target: '_blank',
       rel: 'noopener noreferrer',
       style: 'color:var(--text-primary);text-decoration:underline;',
@@ -1506,8 +1088,7 @@
     }));
     wrap.appendChild(hint);
 
-    // Quick connect input (paste GIST_ID|TOKEN on device 2)
-    const quickIn = el('input', { class: 'input grow', type: 'password', placeholder: 'Dán mã nối nhanh b1n-sync://... (cho máy thứ 2)' });
+    const quickIn = el('input', { class: 'input grow', type: 'password', placeholder: 'Dán mã nối nhanh b1n-sync://...' });
     const applyQuickBtn = el('button', {
       class: 'btn btn-secondary btn-sm',
       type: 'button',
@@ -1521,12 +1102,12 @@
       }
     });
     wrap.appendChild(el('div', { class: 'field' }, [
-      el('label', { class: 'field-label', text: 'Nối nhanh thiết bị thứ 2 (Tùy chọn)' }),
+      el('label', { class: 'field-label', text: 'Nối nhanh thiết bị thứ 2 (PC ↔ iPhone)' }),
       el('div', { class: 'row', style: 'gap:6px;' }, [quickIn, applyQuickBtn])
     ]));
 
     const tokenIn = el('input', { class: 'input', type: 'password', autocomplete: 'off', placeholder: 'ghp_... (Token chỉ có quyền gist)', value: syncCfg ? (syncCfg.token || '') : '' });
-    const gistIn = el('input', { class: 'input', type: 'text', autocomplete: 'off', placeholder: 'Để trống ở máy 1 (tự tạo Secret Gist mới)', value: syncCfg ? (syncCfg.gistId || '') : '' });
+    const gistIn = el('input', { class: 'input', type: 'text', autocomplete: 'off', placeholder: 'Để trống ở máy 1 hoặc dán Gist ID', value: syncCfg ? (syncCfg.gistId || '') : '' });
     const autoCheck = el('input', { type: 'checkbox' });
     autoCheck.checked = syncCfg ? !!syncCfg.autoPush : true;
 
@@ -1534,7 +1115,7 @@
     wrap.appendChild(el('div', { class: 'field' }, [el('label', { class: 'field-label', text: 'Gist ID' }), gistIn]));
     wrap.appendChild(el('label', { class: 'row', style: 'font-size:12.5px;margin-bottom:12px;cursor:pointer;' }, [
       autoCheck,
-      el('span', { text: 'Tự động đẩy lên Gist mỗi khi thêm/sửa dữ liệu' })
+      el('span', { text: 'Tự động đẩy lên Gist mỗi khi thêm/sửa tài khoản' })
     ]));
 
     const statusLine = el('div', {
@@ -1547,12 +1128,7 @@
       const token = tokenIn.value.trim();
       const gistId = gistIn.value.trim();
       if (!token) { alert('Vui lòng nhập GitHub Token.'); return false; }
-      syncCfg = {
-        token,
-        gistId,
-        autoPush: autoCheck.checked,
-        lastSync: syncCfg ? syncCfg.lastSync : ''
-      };
+      syncCfg = { token, gistId, autoPush: autoCheck.checked, lastSync: syncCfg ? syncCfg.lastSync : '' };
       await kvSet('sync_cfg', syncCfg);
       updateSyncButtonUI('idle');
       return true;
@@ -1565,7 +1141,7 @@
       onclick: async () => {
         if (!(await saveCfgFromInputs())) return;
         pushBtn.disabled = true;
-        statusLine.textContent = syncCfg.gistId ? 'Đang đẩy dữ liệu lên Gist...' : 'Đang tạo Secret Gist mới & đẩy dữ liệu...';
+        statusLine.textContent = syncCfg.gistId ? 'Đang đẩy kho lên Gist...' : 'Đang tạo Secret Gist mới...';
         await doPushSync(false);
         pushBtn.disabled = false;
         if (syncCfg && syncCfg.gistId) {
@@ -1583,7 +1159,7 @@
       text: '⤓ Lưu & Tải về',
       onclick: async () => {
         if (!(await saveCfgFromInputs())) return;
-        if (!syncCfg.gistId) { alert('Hãy nhập Gist ID để tải dữ liệu từ máy kia về.'); return; }
+        if (!syncCfg.gistId) { alert('Hãy nhập Gist ID để tải dữ liệu về.'); return; }
         pullBtn.disabled = true;
         statusLine.textContent = 'Đang tải kho mã hóa từ Gist...';
         await doPullSync(false, false);
@@ -1640,12 +1216,6 @@
     await loadVaultFromStorage();
     await loadFaceIdConfig();
     updateLockView();
-
-    const loadedHabits = await kvGet('habits', []);
-    habits = Array.isArray(loadedHabits) ? loadedHabits : [];
-
-    const loadedNotes = await kvGet('notes', []);
-    notes = Array.isArray(loadedNotes) ? loadedNotes : [];
 
     const loadedSync = await kvGet('sync_cfg', null);
     if (loadedSync && loadedSync.token) {
