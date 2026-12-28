@@ -578,13 +578,13 @@ namespace PasswordVault
             {
                 Clipboard.SetText(secret);
                 _lastCopiedSecret = secret;
-                _clipboardSecondsLeft = 20;
+                _clipboardSecondsLeft = 15;
                 _clipboardTimer.Stop();
                 _clipboardTimer.Start();
 
                 if (_clipboardStatusText != null)
                 {
-                    _clipboardStatusText.Text = "Đã copy • Clipboard tự xóa sau 20s";
+                    _clipboardStatusText.Text = "Đã copy • Clipboard tự xóa sau 15s";
                     _clipboardStatusText.Foreground = Theme.TextPrimary;
                 }
 
@@ -2193,6 +2193,11 @@ namespace PasswordVault
         [STAThread]
         public static void Main()
         {
+            if (System.Diagnostics.Debugger.IsAttached)
+            {
+                MessageBox.Show("Phát hiện trình gỡ lỗi (Debugger) đang gắn vào tiến trình. Đóng để bảo vệ dữ liệu.", "B1n Password", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
             var app = new Application();
             app.Run(new MainWindow());
         }
