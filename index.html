@@ -21,6 +21,7 @@
         <span id="headerTitle">B1n Password</span>
       </div>
       <div class="header-actions">
+        <button id="syncBtn" class="btn btn-secondary btn-sm" type="button">☁ Sync</button>
         <button id="themeToggleBtn" class="btn btn-secondary btn-sm" type="button">◐ Sáng</button>
       </div>
     </div>
@@ -65,6 +66,7 @@
 
         <hr class="divider" />
         <div class="row-wrap" style="justify-content:center;">
+          <button id="syncBtnLock" class="btn btn-secondary btn-sm" type="button">☁ Đồng bộ Gist</button>
           <button id="importVaultBtnLock" class="btn btn-secondary btn-sm" type="button">⤓ Nhập vault.dat</button>
           <button id="resetVaultBtnLock" class="btn btn-danger btn-sm hidden" type="button">Xóa kho cũ</button>
         </div>
@@ -190,6 +192,7 @@
 
   <script src="./crypto.js"></script>
   <script src="./totp.js"></script>
+  <script src="./sync.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>
