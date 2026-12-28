@@ -1,6 +1,7 @@
 # B1nTranPassword
 
-> **Mở bản Web / iPhone PWA ngay:** **[https://b1ntran.github.io/B1nTranPassword/](https://b1ntran.github.io/B1nTranPassword/)**
+> **Bản Web / iPhone PWA:** **[https://b1ntran.github.io/B1nTranPassword/](https://b1ntran.github.io/B1nTranPassword/)**
+> **Tải bản Windows (`.exe`):** **[Releases v1.0.0](https://github.com/B1nTran/B1nTranPassword/releases/latest)**
 
 Kho quản lý mật khẩu & 2FA tối giản đen/trắng, mã hóa **AES-256 cục bộ (chuẩn `PVLT`)**, dùng chung 1 project cho cả **iPhone / Web (PWA)** và **Windows (`desktop/`)**.
 
