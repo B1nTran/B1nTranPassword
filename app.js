@@ -503,10 +503,12 @@
     updateLockView();
   }
 
-  async function saveVaultToStorage() {
+  async function saveVaultToStorage(skipSync = false) {
     if (!vaultData || !masterPassword) return;
     vaultBytes = await VaultCrypto.encryptVault(vaultData, masterPassword);
     await kvSet('vault_pvlt', vaultBytes);
+    await kvSet('local_updated_at', new Date().toISOString());
+    if (!skipSync) scheduleAutoPush();
   }
 
   async function loadVaultFromStorage() {
@@ -990,8 +992,10 @@
     return best;
   }
 
-  async function saveHabits() {
+  async function saveHabits(skipSync = false) {
     await kvSet('habits', habits);
+    await kvSet('local_updated_at', new Date().toISOString());
+    if (!skipSync) scheduleAutoPush();
   }
 
   function renderHabits() {
@@ -1257,8 +1261,10 @@
 
   // ---------- NOTES ----------
   let notes = [];
-  async function saveNotes() {
+  async function saveNotes(skipSync = false) {
     await kvSet('notes', notes);
+    await kvSet('local_updated_at', new Date().toISOString());
+    if (!skipSync) scheduleAutoPush();
   }
 
   function renderNotes() {
@@ -1356,6 +1362,274 @@
   $('addNoteBtn').addEventListener('click', () => openNoteModal(null));
   $('noteSearch').addEventListener('input', renderNotes);
 
+  // ---------- GITHUB PRIVATE GIST SYNC ----------
+  let syncCfg = null; // { token, gistId, autoPush, lastSync }
+  let autoPushTimer = null;
+  let syncBusy = false;
+
+  function updateSyncButtonUI(state = 'idle') {
+    const btn = $('syncBtn');
+    if (!btn) return;
+    if (state === 'syncing') {
+      btn.textContent = '☁ Đang đồng bộ...';
+      btn.disabled = true;
+    } else {
+      btn.disabled = false;
+      btn.textContent = (syncCfg && syncCfg.token && syncCfg.gistId) ? '☁ Sync ✓' : '☁ Sync';
+    }
+  }
+
+  function buildSyncPayload() {
+    return {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      vault_pvlt_b64: vaultBytes && vaultBytes.length ? VaultCrypto.uint8ToBase64(vaultBytes) : '',
+      habits: Array.isArray(habits) ? habits : [],
+      notes: Array.isArray(notes) ? notes : []
+    };
+  }
+
+  async function applyPulledPayload(remote, silent = false) {
+    let vaultChanged = false;
+    if (remote.vault_pvlt_b64) {
+      const incomingBytes = VaultCrypto.base64ToUint8(remote.vault_pvlt_b64);
+      if (incomingBytes.length >= 85 && incomingBytes[0] === 0x50 && incomingBytes[1] === 0x56 && incomingBytes[2] === 0x4C && incomingBytes[3] === 0x54) {
+        vaultBytes = incomingBytes;
+        await kvSet('vault_pvlt', vaultBytes);
+        vaultChanged = true;
+      }
+    }
+    if (Array.isArray(remote.habits)) {
+      habits = remote.habits;
+      await kvSet('habits', habits);
+    }
+    if (Array.isArray(remote.notes)) {
+      notes = remote.notes;
+      await kvSet('notes', notes);
+    }
+    if (remote.updatedAt) {
+      await kvSet('local_updated_at', remote.updatedAt);
+    }
+
+    // Nếu đang mở khóa và có masterPassword thì giải mã lại luôn dữ liệu mới
+    if (vaultChanged && vaultData && masterPassword) {
+      try {
+        vaultData = await VaultCrypto.decryptVault(vaultBytes, masterPassword);
+        renderAccounts();
+      } catch {
+        lockVault('Kho từ Gist đã đổi mật khẩu chính. Hãy nhập mật khẩu mới để mở.');
+      }
+    } else if (vaultChanged && !vaultData) {
+      updateLockView();
+    }
+    renderHabits();
+    renderNotes();
+    if (!silent) showStatus('✓ Đã tải & cập nhật dữ liệu mới nhất từ GitHub Gist!', true, false);
+  }
+
+  async function doPushSync(silent = false) {
+    if (syncBusy || !syncCfg || !syncCfg.token) return;
+    if (!navigator.onLine) {
+      if (!silent) showStatus('Đang ngoại tuyến — không thể đồng bộ.', false, false);
+      return;
+    }
+    syncBusy = true;
+    updateSyncButtonUI('syncing');
+    try {
+      const payload = buildSyncPayload();
+      let res;
+      if (syncCfg.gistId) {
+        res = await GistSync.pushGist(syncCfg.token, syncCfg.gistId, payload);
+      } else {
+        res = await GistSync.createGist(syncCfg.token, payload);
+        syncCfg.gistId = res.gistId;
+      }
+      syncCfg.lastSync = nowIsoLocal();
+      await kvSet('sync_cfg', syncCfg);
+      await kvSet('local_updated_at', payload.updatedAt);
+      if (!silent) showStatus('✓ Đã đẩy kho mã hóa lên GitHub Private Gist!', true, false);
+    } catch (err) {
+      if (!silent) showStatus('Lỗi Sync: ' + (err.message || err), false, false);
+    } finally {
+      syncBusy = false;
+      updateSyncButtonUI('idle');
+    }
+  }
+
+  async function doPullSync(silent = false, onlyIfNewer = false) {
+    if (syncBusy || !syncCfg || !syncCfg.token || !syncCfg.gistId) return;
+    if (!navigator.onLine) {
+      if (!silent) showStatus('Đang ngoại tuyến — không thể tải dữ liệu.', false, false);
+      return;
+    }
+    syncBusy = true;
+    updateSyncButtonUI('syncing');
+    try {
+      const remote = await GistSync.pullGist(syncCfg.token, syncCfg.gistId);
+      if (onlyIfNewer) {
+        const localTs = await kvGet('local_updated_at', '');
+        const hasLocalVault = vaultBytes && vaultBytes.length > 0;
+        if (hasLocalVault && localTs && remote.updatedAt && remote.updatedAt <= localTs) {
+          return;
+        }
+      }
+      await applyPulledPayload(remote, silent);
+      syncCfg.lastSync = nowIsoLocal();
+      await kvSet('sync_cfg', syncCfg);
+    } catch (err) {
+      if (!silent) showStatus('Lỗi tải Gist: ' + (err.message || err), false, false);
+    } finally {
+      syncBusy = false;
+      updateSyncButtonUI('idle');
+    }
+  }
+
+  function scheduleAutoPush() {
+    if (!syncCfg || !syncCfg.token || !syncCfg.gistId || !syncCfg.autoPush) return;
+    clearTimeout(autoPushTimer);
+    autoPushTimer = setTimeout(() => { doPushSync(true); }, 1200);
+  }
+
+  function openSyncModal() {
+    const wrap = el('div');
+
+    const hint = el('div', { class: 'hint' });
+    hint.appendChild(document.createTextNode('Kho mật khẩu được mã hóa AES-256 (PVLT) trước khi gửi lên GitHub Secret Gist. Token chỉ cần duy nhất quyền '));
+    hint.appendChild(el('strong', { text: 'gist' }));
+    hint.appendChild(document.createTextNode(' — '));
+    hint.appendChild(el('a', {
+      href: 'https://github.com/settings/tokens/new?scopes=gist&description=B1n-Everyday-Sync',
+      target: '_blank',
+      rel: 'noopener noreferrer',
+      style: 'color:var(--text-primary);text-decoration:underline;',
+      text: 'Tạo Token tại đây ↗'
+    }));
+    wrap.appendChild(hint);
+
+    // Quick connect input (paste GIST_ID|TOKEN on device 2)
+    const quickIn = el('input', { class: 'input grow', type: 'password', placeholder: 'Dán mã nối nhanh b1n-sync://... (cho máy thứ 2)' });
+    const applyQuickBtn = el('button', {
+      class: 'btn btn-secondary btn-sm',
+      type: 'button',
+      text: 'Điền',
+      onclick: () => {
+        const parsed = GistSync.parseQuickString(quickIn.value);
+        if (!parsed) { alert('Mã nối nhanh không đúng định dạng (GIST_ID|TOKEN).'); return; }
+        gistIn.value = parsed.gistId;
+        tokenIn.value = parsed.token;
+        quickIn.value = '';
+      }
+    });
+    wrap.appendChild(el('div', { class: 'field' }, [
+      el('label', { class: 'field-label', text: 'Nối nhanh thiết bị thứ 2 (Tùy chọn)' }),
+      el('div', { class: 'row', style: 'gap:6px;' }, [quickIn, applyQuickBtn])
+    ]));
+
+    const tokenIn = el('input', { class: 'input', type: 'password', autocomplete: 'off', placeholder: 'ghp_... (Token chỉ có quyền gist)', value: syncCfg ? (syncCfg.token || '') : '' });
+    const gistIn = el('input', { class: 'input', type: 'text', autocomplete: 'off', placeholder: 'Để trống ở máy 1 (tự tạo Secret Gist mới)', value: syncCfg ? (syncCfg.gistId || '') : '' });
+    const autoCheck = el('input', { type: 'checkbox' });
+    autoCheck.checked = syncCfg ? !!syncCfg.autoPush : true;
+
+    wrap.appendChild(el('div', { class: 'field' }, [el('label', { class: 'field-label', text: 'GitHub Token (quyền gist) *' }), tokenIn]));
+    wrap.appendChild(el('div', { class: 'field' }, [el('label', { class: 'field-label', text: 'Gist ID' }), gistIn]));
+    wrap.appendChild(el('label', { class: 'row', style: 'font-size:12.5px;margin-bottom:12px;cursor:pointer;' }, [
+      autoCheck,
+      el('span', { text: 'Tự động đẩy lên Gist mỗi khi thêm/sửa dữ liệu' })
+    ]));
+
+    const statusLine = el('div', {
+      style: 'font-size:12px;color:var(--text-secondary);margin-bottom:12px;',
+      text: syncCfg && syncCfg.lastSync ? `Đồng bộ gần nhất: ${syncCfg.lastSync}` : 'Chưa đồng bộ lần nào.'
+    });
+    wrap.appendChild(statusLine);
+
+    async function saveCfgFromInputs() {
+      const token = tokenIn.value.trim();
+      const gistId = gistIn.value.trim();
+      if (!token) { alert('Vui lòng nhập GitHub Token.'); return false; }
+      syncCfg = {
+        token,
+        gistId,
+        autoPush: autoCheck.checked,
+        lastSync: syncCfg ? syncCfg.lastSync : ''
+      };
+      await kvSet('sync_cfg', syncCfg);
+      updateSyncButtonUI('idle');
+      return true;
+    }
+
+    const pushBtn = el('button', {
+      class: 'btn btn-primary btn-sm',
+      type: 'button',
+      text: '⤒ Lưu & Đẩy lên',
+      onclick: async () => {
+        if (!(await saveCfgFromInputs())) return;
+        pushBtn.disabled = true;
+        statusLine.textContent = syncCfg.gistId ? 'Đang đẩy dữ liệu lên Gist...' : 'Đang tạo Secret Gist mới & đẩy dữ liệu...';
+        await doPushSync(false);
+        pushBtn.disabled = false;
+        if (syncCfg && syncCfg.gistId) {
+          gistIn.value = syncCfg.gistId;
+          statusLine.textContent = `✓ Đã đồng bộ (${syncCfg.lastSync}) • Gist ID: ${syncCfg.gistId}`;
+          copyQuickBtn.classList.remove('hidden');
+          discBtn.classList.remove('hidden');
+        }
+      }
+    });
+
+    const pullBtn = el('button', {
+      class: 'btn btn-secondary btn-sm',
+      type: 'button',
+      text: '⤓ Lưu & Tải về',
+      onclick: async () => {
+        if (!(await saveCfgFromInputs())) return;
+        if (!syncCfg.gistId) { alert('Hãy nhập Gist ID để tải dữ liệu từ máy kia về.'); return; }
+        pullBtn.disabled = true;
+        statusLine.textContent = 'Đang tải kho mã hóa từ Gist...';
+        await doPullSync(false, false);
+        pullBtn.disabled = false;
+        closeModal();
+      }
+    });
+
+    const copyQuickBtn = el('button', {
+      class: 'btn btn-secondary btn-sm' + (syncCfg && syncCfg.gistId ? '' : ' hidden'),
+      type: 'button',
+      text: '⧉ Copy mã nối máy 2',
+      onclick: () => {
+        if (!syncCfg || !syncCfg.gistId || !syncCfg.token) return;
+        copySecret(`b1n-sync://${syncCfg.gistId}|${syncCfg.token}`, copyQuickBtn, true);
+      }
+    });
+
+    const discBtn = el('button', {
+      class: 'btn btn-danger btn-sm' + (syncCfg && syncCfg.token ? '' : ' hidden'),
+      type: 'button',
+      text: 'Ngắt Sync',
+      onclick: async () => {
+        if (!confirm('Ngắt kết nối đồng bộ trên thiết bị này? (Dữ liệu local vẫn giữ nguyên.)')) return;
+        syncCfg = null;
+        await kvDel('sync_cfg');
+        updateSyncButtonUI('idle');
+        closeModal();
+        showStatus('Đã ngắt kết nối đồng bộ GitHub Gist.', false, false);
+      }
+    });
+
+    wrap.appendChild(el('div', { class: 'row-wrap', style: 'justify-content:space-between;' }, [
+      el('div', { class: 'row-wrap' }, [pushBtn, pullBtn, copyQuickBtn]),
+      el('div', { class: 'row-wrap' }, [
+        discBtn,
+        el('button', { class: 'btn btn-secondary btn-sm', type: 'button', text: 'Đóng', onclick: closeModal })
+      ])
+    ]));
+
+    openModal('Đồng bộ GitHub Private Gist', wrap);
+  }
+
+  $('syncBtn').addEventListener('click', openSyncModal);
+  $('syncBtnLock').addEventListener('click', openSyncModal);
+
   // ---------- INIT ----------
   async function init() {
     const savedTheme = await kvGet('theme', 'dark');
@@ -1372,6 +1646,15 @@
 
     const loadedNotes = await kvGet('notes', []);
     notes = Array.isArray(loadedNotes) ? loadedNotes : [];
+
+    const loadedSync = await kvGet('sync_cfg', null);
+    if (loadedSync && loadedSync.token) {
+      syncCfg = loadedSync;
+      updateSyncButtonUI('idle');
+      if (syncCfg.gistId && navigator.onLine) {
+        doPullSync(true, true);
+      }
+    }
 
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('./sw.js').catch(() => { });
