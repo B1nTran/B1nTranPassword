@@ -1,10 +1,11 @@
-const CACHE_NAME = 'b1n-everyday-v2';
+const CACHE_NAME = 'b1n-everyday-v3';
 const ASSETS = [
   './',
   './index.html',
   './style.css',
   './crypto.js',
   './totp.js',
+  './sync.js',
   './app.js',
   './manifest.json',
   './icons/icon-180.png',
