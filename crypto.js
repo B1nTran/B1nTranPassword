@@ -1,20 +1,21 @@
 /**
- * B1n VaultCrypto (Web Crypto API)
+ * B1n VaultCrypto (Web Crypto API) — PVLT v2 (OWASP 600,000 PBKDF2 iterations + Random Padding)
  * 100% byte-for-byte compatible with B1n Password (.NET VaultCrypto.cs)
- * Format: "PVLT" (4B) | Version 0x01 (1B) | Salt (32B) | IV (16B) | AES-256-CBC (PKCS7) | HMAC-SHA256 (32B)
- * KDF: PBKDF2-HMAC-SHA256, 200,000 iterations -> 32B encKey + 32B macKey
+ * Format: "PVLT" (4B) | Version (1B: 0x01=200k, 0x02=600k+pad) | Salt (32B) | IV (16B) | AES-256-CBC (PKCS7) | HMAC-SHA256 (32B)
  */
 (function (global) {
   'use strict';
 
   const MAGIC = new Uint8Array([0x50, 0x56, 0x4C, 0x54]); // "PVLT"
-  const FORMAT_VERSION = 0x01;
+  const VERSION_V1 = 0x01;
+  const VERSION_V2 = 0x02;
   const SALT_SIZE = 32;
   const IV_SIZE = 16;
   const KEY_SIZE = 32;
   const MAC_KEY_SIZE = 32;
   const MAC_SIZE = 32;
-  const PBKDF2_ITERATIONS = 200000;
+  const ITER_V1 = 200000;
+  const ITER_V2 = 600000;
 
   const textEncoder = new TextEncoder();
   const textDecoder = new TextDecoder('utf-8');
@@ -30,6 +31,12 @@
     const out = new Uint8Array(length);
     crypto.getRandomValues(out);
     return out;
+  }
+
+  function randomPaddingString() {
+    // 256..768 bytes of random base64 noise to hide exact vault size & entry count
+    const len = 192 + nextInt(384);
+    return uint8ToBase64(randomBytes(len));
   }
 
   async function deriveKeyMaterial(password, salt, iterations, outputBytes) {
@@ -67,7 +74,10 @@
       if (acc.TotpSecret) obj.TotpSecret = acc.TotpSecret;
       return obj;
     });
-    return textEncoder.encode(JSON.stringify({ Accounts: normalized }));
+    return textEncoder.encode(JSON.stringify({
+      Accounts: normalized,
+      Padding: randomPaddingString()
+    }));
   }
 
   function deserializeVault(bytes) {
@@ -75,7 +85,7 @@
     const parsed = JSON.parse(json);
     if (!parsed || typeof parsed !== 'object') return { Accounts: [] };
     if (!Array.isArray(parsed.Accounts)) parsed.Accounts = [];
-    return parsed;
+    return { Accounts: parsed.Accounts };
   }
 
   async function encryptVault(data, masterPassword) {
@@ -85,7 +95,7 @@
     const keyMaterial = await deriveKeyMaterial(
       masterPassword,
       salt,
-      PBKDF2_ITERATIONS,
+      ITER_V2,
       KEY_SIZE + MAC_KEY_SIZE
     );
     const encKeyBytes = keyMaterial.slice(0, KEY_SIZE);
@@ -110,7 +120,7 @@
       const payload = new Uint8Array(headerAndBodyLen + MAC_SIZE);
       let pos = 0;
       payload.set(MAGIC, pos); pos += MAGIC.length;
-      payload[pos++] = FORMAT_VERSION;
+      payload[pos++] = VERSION_V2;
       payload.set(salt, pos); pos += SALT_SIZE;
       payload.set(iv, pos); pos += IV_SIZE;
       payload.set(ciphertext, pos); pos += ciphertext.length;
@@ -145,9 +155,11 @@
         throw new Error('Định dạng file vault không hợp lệ (không phải PVLT).');
       }
     }
-    if (payload[MAGIC.length] !== FORMAT_VERSION) {
-      throw new Error('Phiên bản file vault không được hỗ trợ.');
-    }
+    const ver = payload[MAGIC.length];
+    let iterations;
+    if (ver === VERSION_V1) iterations = ITER_V1;
+    else if (ver === VERSION_V2) iterations = ITER_V2;
+    else throw new Error('Phiên bản file vault không được hỗ trợ.');
 
     let pos = MAGIC.length + 1;
     const salt = payload.slice(pos, pos + SALT_SIZE); pos += SALT_SIZE;
@@ -159,7 +171,7 @@
     const keyMaterial = await deriveKeyMaterial(
       masterPassword,
       salt,
-      PBKDF2_ITERATIONS,
+      iterations,
       KEY_SIZE + MAC_KEY_SIZE
     );
     const encKeyBytes = keyMaterial.slice(0, KEY_SIZE);
@@ -214,7 +226,7 @@
     return val % maxExclusive;
   }
 
-  function generateStrongPassword(length = 16) {
+  function generateStrongPassword(length = 18) {
     const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
     const lower = 'abcdefghijkmnopqrstuvwxyz';
     const digits = '23456789';
