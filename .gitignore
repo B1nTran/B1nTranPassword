@@ -1,7 +1,10 @@
-# Personal encrypted vault files — NEVER commit to GitHub
+# Personal encrypted vault & sync configs — NEVER commit to GitHub
 vault.dat
+b1n_vault.dat
+sync.cfg
 *.dat
 *.vault
+*.cfg
 *.tmp
 *.bak
 
@@ -9,8 +12,8 @@ vault.dat
 .env
 .env.*
 
-# Windows / OS files
+# Build artifacts & OS files
+*.exe
 Thumbs.db
 Desktop.ini
 .DS_Store
-*.exe
