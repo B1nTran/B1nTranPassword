@@ -1,7 +1,7 @@
 {
-  "name": "B1n Everyday",
-  "short_name": "Everyday",
-  "description": "Kho mật khẩu chuẩn PVLT (B1n Password), 2FA, Streak, Đồng hồ & Ghi chú chạy 100% offline.",
+  "name": "B1nTranPassword",
+  "short_name": "B1nPass",
+  "description": "Kho mật khẩu & 2FA mã hóa AES-256 cục bộ (chuẩn PVLT), hỗ trợ Face ID và đồng bộ GitHub Private Gist.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
