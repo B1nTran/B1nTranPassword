@@ -5,7 +5,8 @@
   const DB_VERSION = 1;
   const STORE_KV = 'kv';
   const AUTO_LOCK_MS = 5 * 60 * 1000;
-  const CLIPBOARD_CLEAR_SEC = 20;
+  const HIDDEN_LOCK_MS = 30 * 1000;
+  const CLIPBOARD_CLEAR_SEC = 15;
 
   // ---------- IndexedDB helper ----------
   let dbPromise = null;
@@ -249,10 +250,30 @@
   let totpInterval = null;
   let totpUpdaters = [];
   let lastActivity = Date.now();
+  let hiddenAt = 0;
+  let failedAttempts = 0;
+  let lockUntil = 0;
 
   function touchActivity() { lastActivity = Date.now(); }
   ['pointerdown', 'keydown', 'touchstart'].forEach((ev) => {
     document.addEventListener(ev, touchActivity, { passive: true });
+  });
+
+  // Khóa nhanh bằng phím Ctrl+L / Cmd+L
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l' && vaultData) {
+      e.preventDefault();
+      lockVault('Đã khóa nhanh bằng phím tắt.');
+    }
+  });
+
+  // Tự khóa nếu chuyển app / tắt màn hình quá 30 giây
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      hiddenAt = Date.now();
+    } else if (vaultData && hiddenAt && (Date.now() - hiddenAt >= HIDDEN_LOCK_MS)) {
+      lockVault('Đã tự động khóa khi ứng dụng chuyển nền.');
+    }
   });
 
   setInterval(() => {
@@ -529,15 +550,32 @@
       return;
     }
 
+    if (Date.now() < lockUntil) {
+      const waitSec = Math.ceil((lockUntil - Date.now()) / 1000);
+      msgEl.textContent = `Quá nhiều lần nhập sai. Vui lòng thử lại sau ${waitSec}s.`;
+      msgEl.classList.add('err');
+      triggerLockShake();
+      return;
+    }
+
     $('unlockBtn').disabled = true;
-    msgEl.textContent = 'Đang giải mã (PBKDF2 200k)...';
+    msgEl.textContent = 'Đang giải mã (PBKDF2-SHA256)...';
     try {
       const decoded = await VaultCrypto.decryptVault(vaultBytes, pw);
+      failedAttempts = 0;
+      lockUntil = 0;
       vaultData = decoded;
       masterPassword = pw;
       openVaultView();
     } catch (err) {
-      msgEl.textContent = err.message || 'Sai mật khẩu chính.';
+      failedAttempts++;
+      if (failedAttempts >= 3) {
+        const delaySec = Math.min(60, 5 * Math.pow(2, failedAttempts - 3));
+        lockUntil = Date.now() + delaySec * 1000;
+        msgEl.textContent = `Sai mật khẩu (${failedAttempts} lần). Tạm khóa ${delaySec}s để chống dò mật khẩu.`;
+      } else {
+        msgEl.textContent = err.message || 'Sai mật khẩu chính.';
+      }
       msgEl.classList.add('err');
       triggerLockShake();
     } finally {
